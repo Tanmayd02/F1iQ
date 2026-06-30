@@ -1,0 +1,9 @@
+fastf1
+pandas
+pyarrow
+fastapi
+uvicorn
+streamlit
+scikit-learn
+xgboost
+chromadb

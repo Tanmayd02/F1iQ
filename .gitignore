@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.log
+.venv/
+venv/
+.env
+
+cache/
+data/bronze/
+data/silver/
+data/gold/
+
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
