@@ -83,6 +83,22 @@ http://127.0.0.1:8000/seasons/2025/races/monaco_grand_prix/results
 streamlit run streamlit_app.py
 ```
 
+## Deploy To Streamlit Community Cloud
+
+Use these settings when creating the app from GitHub:
+
+```text
+Repository: Tanmayd02/F1iQ
+Branch: master
+Main file path: streamlit_app.py
+```
+
+The deployed app reads the small Gold parquet tables committed under:
+
+```text
+data/gold/season=2025/
+```
+
 ## Learning Path
 
 1. Bronze: collect raw data exactly as the source gives it.

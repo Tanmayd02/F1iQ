@@ -8,7 +8,6 @@ venv/
 cache/
 data/bronze/
 data/silver/
-data/gold/
 
 .ipynb_checkpoints/
 .DS_Store
