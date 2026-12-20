@@ -140,6 +140,7 @@ def export_season(season: int) -> dict:
                 "has_results": bool(event.has_results),
                 "has_tracking": int(event.round) in tracked_rounds,
                 "winner": winners.get(event.round),
+                "track": track_outline(season, int(event.round), 90),
             }
         )
 
@@ -356,6 +357,21 @@ def strategy_model(season: int, round_number: int, race_laps: pd.DataFrame, stin
     }
 
 
+def track_outline(season: int, round_number: int, points: int) -> dict | None:
+    """A light copy of the track outline for backgrounds and thumbnails."""
+    circuit = load_circuit(season, round_number)
+    xs, ys = circuit.get("x") or [], circuit.get("y") or []
+    if len(xs) < 10:
+        return None
+    index = np.linspace(0, len(xs) - 1, min(points, len(xs))).round().astype(int)
+    return {
+        "x": [int(xs[i]) for i in index],
+        "y": [int(ys[i]) for i in index],
+        "rotation": circuit.get("rotation", 0),
+        "name": circuit.get("name"),
+    }
+
+
 def load_circuit(season: int, round_number: int) -> dict:
     path = BRONZE_ROOT / f"season={season}" / f"round={round_number:02d}" / "openf1" / "circuit.json"
     return json.loads(path.read_text()) if path.exists() else {}
@@ -450,6 +466,7 @@ def export_race(season: int, round_number: int, drivers: dict) -> int:
         "date": event["event_date"].date().isoformat() if pd.notna(event["event_date"]) else None,
         "sprint_weekend": bool(event["is_sprint_weekend"]),
         "drivers": round_drivers or drivers,
+        "track": track_outline(season, round_number, 260),
         "results": {"race": results_for("fact_race_results"), "sprint": results_for("fact_sprint_results")},
         "qualifying": records(quali, ["position", "driver_code", "full_name", "team_name", "q1_s", "q2_s", "q3_s",
                                       "best_s", "gap_to_pole_s"]),

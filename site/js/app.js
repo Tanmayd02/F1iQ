@@ -3,6 +3,7 @@ import { hideTooltip } from "./charts.js";
 import { renderSeason } from "./views/season.js";
 import { renderRace } from "./views/race.js";
 import { renderDrivers } from "./views/drivers.js";
+import { renderCompare } from "./views/compare.js";
 import { runCleanup } from "./lifecycle.js";
 
 const app = document.getElementById("app");
@@ -24,7 +25,8 @@ function renderNav(season, view) {
   nav.innerHTML = [
     ["season", `#/season/${season}`, "Season"],
     ["drivers", `#/drivers/${season}`, "Drivers"],
-    ["race", `#/race/${season}/${latestRound(season)}`, "Latest race"],
+    ["race", `#/race/${season}/${latestRound(season)}`, "Races"],
+    ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare drivers"],
   ].map(([key, href, label]) => `<a href="${href}" class="${key === view ? "active" : ""}">${label}</a>`).join("");
 }
 
@@ -47,6 +49,8 @@ async function route() {
     const isCurrent = () => token === renderToken;
     if (view === "race") {
       await renderRace(app, { season, round: Number(args[1]) || latestRound(season), tab: args[2] || "results", index, isCurrent });
+    } else if (view === "compare") {
+      await renderCompare(app, { season, round: Number(args[1]) || latestRound(season), drivers: args[2] ? args[2].split(",") : [], index, isCurrent });
     } else if (view === "drivers") {
       await renderDrivers(app, { season, driver: args[1], isCurrent });
     } else {
@@ -72,7 +76,7 @@ async function start() {
   seasonSelect.addEventListener("change", () => {
     const { view } = parseRoute();
     const season = seasonSelect.value;
-    location.hash = view === "drivers" ? `#/drivers/${season}` : `#/season/${season}`;
+    location.hash = view === "drivers" ? `#/drivers/${season}` : view === "compare" ? `#/compare/${season}` : `#/season/${season}`;
   });
   document.getElementById("generated").textContent = `Updated ${new Date(index.generated_at).toLocaleString()}`;
   window.addEventListener("hashchange", route);
