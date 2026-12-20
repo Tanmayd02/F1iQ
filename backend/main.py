@@ -78,3 +78,35 @@ def race_results(season: int, race_slug: str) -> list[dict]:
 @app.get("/seasons/{season}/races/{race_slug}/sprint-results")
 def sprint_results(season: int, race_slug: str) -> list[dict]:
     return _session_results(season, race_slug, "fact_sprint_results")
+
+
+def _tracking(season: int, race_slug: str, table: str, session_type: str | None) -> list[dict]:
+    frame = read_gold_table(season, table)
+    frame = frame[frame["race_slug"].eq(race_slug)]
+    if session_type:
+        frame = frame[frame["session_type"].eq(session_type)]
+    if frame.empty:
+        raise HTTPException(status_code=404, detail=f"No {table} for season={season}, race_slug={race_slug}")
+    return records(frame)
+
+
+@app.get("/seasons/{season}/races/{race_slug}/laps")
+def laps(season: int, race_slug: str, session_type: str = "race", driver_code: str | None = None) -> list[dict]:
+    rows = _tracking(season, race_slug, "fact_laps", session_type)
+    return [row for row in rows if driver_code is None or row["driver_code"] == driver_code]
+
+
+@app.get("/seasons/{season}/races/{race_slug}/stints")
+def stints(season: int, race_slug: str, session_type: str = "race") -> list[dict]:
+    return _tracking(season, race_slug, "fact_stints", session_type)
+
+
+@app.get("/seasons/{season}/races/{race_slug}/pit-stops")
+def pit_stops(season: int, race_slug: str, session_type: str = "race") -> list[dict]:
+    return _tracking(season, race_slug, "fact_pit_stops", session_type)
+
+
+@app.get("/seasons/{season}/races/{race_slug}/session-summary")
+def session_summary(season: int, race_slug: str, session_type: str = "race") -> list[dict]:
+    """Best lap and sectors, ideal lap, speed traps, race pace and consistency per driver."""
+    return _tracking(season, race_slug, "fact_session_summary", session_type)

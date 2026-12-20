@@ -41,3 +41,20 @@ def test_race_and_sprint_results(client):
 def test_missing_race_is_404(client):
     assert client.get("/seasons/2025/races/nope/results").status_code == 404
     assert client.get("/seasons/1999/driver-standings").status_code == 404
+
+
+def test_tracking_endpoints(tmp_path, monkeypatch):
+    import pandas as pd
+
+    out = tmp_path / "season=2026"
+    out.mkdir()
+    pd.DataFrame(
+        {"race_slug": ["x", "x", "y"], "session_type": ["race", "race", "race"], "driver_code": ["AAA", "BBB", "AAA"],
+         "lap_number": [1, 1, 1], "lap_time_s": [90.0, None, 91.0]}
+    ).to_parquet(out / "fact_laps.parquet")
+    monkeypatch.setattr(main, "GOLD_ROOT", tmp_path)
+    client = TestClient(main.app)
+    rows = client.get("/seasons/2026/races/x/laps").json()
+    assert len(rows) == 2 and rows[1]["lap_time_s"] is None
+    assert len(client.get("/seasons/2026/races/x/laps?driver_code=AAA").json()) == 1
+    assert client.get("/seasons/2026/races/x/laps?session_type=sprint").status_code == 404

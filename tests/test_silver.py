@@ -41,3 +41,14 @@ def test_events_are_in_round_order(silver_tables):
     assert events["race_name"].tolist() == ["Zandvoort Grand Prix", "Abu Dhabi Grand Prix"]
     assert results["round"].is_monotonic_increasing
     assert events["is_sprint_weekend"].tolist() == [False, True]
+
+
+def test_results_complete():
+    import pandas as pd
+
+    from ingestion.ingest_season import results_complete
+
+    assert not results_complete(None)
+    assert not results_complete(pd.DataFrame())
+    assert not results_complete(pd.DataFrame({"Abbreviation": ["VER"], "Position": [1.0], "Points": [float("nan")]}))
+    assert results_complete(pd.DataFrame({"Abbreviation": ["VER"], "Position": [1.0], "Points": [25.0]}))
