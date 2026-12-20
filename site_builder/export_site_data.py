@@ -191,6 +191,17 @@ def driver_rounds(season: int) -> dict[str, list[dict]]:
     quali = read_gold(season, "fact_qualifying_results")
     if races.empty:
         return {}
+    summary = read_gold(season, "fact_session_summary")
+    stints = read_gold(season, "fact_stints")
+    pace = {}
+    if not summary.empty:
+        race_summary = summary[summary["session_type"] == "race"]
+        pace = race_summary.set_index(["round", "driver_code"])[["median_clean_lap_s", "top_speed_trap"]].to_dict("index")
+    deg = {}
+    if not stints.empty:
+        race_stints = stints[(stints["session_type"] == "race") & stints["deg_s_per_lap"].notna() & (stints["laps"] >= 8)]
+        deg = race_stints.groupby(["round", "driver_code"])["deg_s_per_lap"].median().to_dict()
+    quali_time = quali.set_index(["round", "driver_code"])["best_s"].to_dict() if not quali.empty else {}
     sprint_points = sprints.groupby(["round", "driver_code"])["points"].sum().to_dict() if not sprints.empty else {}
     sprint_pos = sprints.set_index(["round", "driver_code"])["finish_position"].to_dict() if not sprints.empty else {}
     quali_pos = quali.set_index(["round", "driver_code"])["position"].to_dict() if not quali.empty else {}
@@ -210,6 +221,10 @@ def driver_rounds(season: int) -> dict[str, list[dict]]:
                 "points": row.points,
                 "sprint_finish": sprint_pos.get(key),
                 "sprint_points": sprint_points.get(key, 0.0),
+                "quali_s": quali_time.get(key),
+                "pace_s": pace.get(key, {}).get("median_clean_lap_s"),
+                "speed_trap": pace.get(key, {}).get("top_speed_trap"),
+                "deg_s": round(float(deg[key]), 3) if key in deg else None,
             }
         )
     return out
@@ -479,6 +494,7 @@ def export_race(season: int, round_number: int, drivers: dict) -> int:
         },
         "has_replay": (BRONZE_ROOT / f"season={season}" / f"round={round_number:02d}" / "openf1" / "race_positions.parquet").exists(),
         "has_quali_telemetry": (BRONZE_ROOT / f"season={season}" / f"round={round_number:02d}" / "openf1" / "qualifying_telemetry.parquet").exists(),
+        "has_3d": (BRONZE_ROOT / f"season={season}" / f"round={round_number:02d}" / "openf1" / "track_elevation.parquet").exists(),
     }
     return write_json(SITE_DATA / str(season) / f"{round_number:02d}" / "race.json", data)
 
@@ -583,6 +599,7 @@ def resample_lap(lap: pd.DataFrame, step: float = QUALI_DISTANCE_STEP_M) -> dict
         "brake": channel("brake", 0),
         "gear": channel("n_gear", 0),
         "rpm": channel("rpm", 0),
+        "drs": channel("drs", 0) if "drs" in lap else [],
         "x": channel("x", 0),
         "y": channel("y", 0),
     }
@@ -610,6 +627,42 @@ def export_quali(season: int, round_number: int) -> int:
     return write_json(SITE_DATA / str(season) / f"{round_number:02d}" / "quali.json", data)
 
 
+# --------------------------------------------------------------------------- 3D track
+
+def export_track3d(season: int, round_number: int, step_m: float = 12.0) -> int:
+    """Closed 3D centre line of the track (metres) from the fastest qualifying lap."""
+    path = BRONZE_ROOT / f"season={season}" / f"round={round_number:02d}" / "openf1" / "track_elevation.parquet"
+    if not path.exists():
+        return 0
+    lap = pd.read_parquet(path).sort_values("time_s")
+    xyz = lap[["x", "y", "z"]].to_numpy(dtype=float) / 10.0  # OpenF1 units are decimetres
+    keep = np.r_[True, np.hypot(*np.diff(xyz[:, :2], axis=0).T) > 0.5]
+    xyz = xyz[keep]
+    if len(xyz) < 50:
+        return 0
+    seg = np.hypot(*np.diff(xyz[:, :2], axis=0).T)
+    dist = np.r_[0, np.cumsum(seg)]
+    grid = np.arange(0, dist[-1], step_m)
+    out = np.column_stack([np.interp(grid, dist, xyz[:, i]) for i in range(3)])
+    # Smooth the GPS noise, wrapping round the lap.
+    kernel = np.ones(5) / 5
+    padded = np.vstack([out[-2:], out, out[:2]])
+    out = np.column_stack([np.convolve(padded[:, i], kernel, mode="valid") for i in range(3)])
+    z = out[:, 2]
+    z = np.convolve(np.r_[z[-4:], z, z[:4]], np.ones(9) / 9, mode="valid")
+    circuit = load_circuit(season, round_number)
+    data = {
+        "x": np.round(out[:, 0], 1).tolist(),
+        "y": np.round(out[:, 1], 1).tolist(),
+        "z": np.round(z - z.min(), 1).tolist(),
+        "length_m": round(float(dist[-1])),
+        "rotation": circuit.get("rotation", 0),
+        "corners": [{"n": f"{c['number']}{c.get('letter') or ''}", "x": c["x"] / 10.0, "y": c["y"] / 10.0}
+                    for c in circuit.get("corners", [])],
+    }
+    return write_json(SITE_DATA / str(season) / f"{round_number:02d}" / "track3d.json", data)
+
+
 # --------------------------------------------------------------------------- main
 
 def export(seasons: list[int]) -> None:
@@ -626,6 +679,7 @@ def export(seasons: list[int]) -> None:
                 export_race(season, round_number, drivers),
                 export_replay(season, round_number),
                 export_quali(season, round_number),
+                export_track3d(season, round_number),
             ]
             print(f"{season} R{round_number:02d}: race {sizes[0] // 1024} KB, replay {sizes[1] // 1024} KB, "
                   f"quali {sizes[2] // 1024} KB")

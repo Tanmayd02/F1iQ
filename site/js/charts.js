@@ -165,7 +165,13 @@ export function lineChart(container, series, options = {}) {
       `<div class="row"><span style="color:${r.color}">${esc(r.name)}</span><span>${esc((options.tooltipFormat || yFormat)(r.y))}${r.extra ? ` ${esc(r.extra)}` : ""}</span></div>`).join("");
     showTooltip(event, `<div class="title">${esc(title)}</div>${body}`);
     options.onHover?.(nearest);
+    lastNearest = nearest;
   });
+  let lastNearest = null;
+  if (options.onClick) {
+    overlay.style.cursor = "pointer";
+    overlay.addEventListener("click", () => { if (lastNearest != null) options.onClick(lastNearest); });
+  }
   overlay.addEventListener("mouseleave", () => {
     cross.setAttribute("visibility", "hidden");
     hideTooltip();

@@ -58,7 +58,7 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
       <div>
         <div class="eyebrow">Compare drivers · ${season} · Round ${round}</div>
         <h1>${esc(race.name)}</h1>
-        <div class="muted">Fastest qualifying laps, raced against each other on the track</div>
+        <div class="muted">Fastest qualifying laps, raced against each other on the track · <a href="#/h2h/${season}">Whole-season head-to-head →</a></div>
       </div>
       <select id="round">${rounds.map((r) => `<option value="${r.round}" ${r.round === round ? "selected" : ""}>R${r.round} ${esc(r.name)}</option>`).join("")}</select>
     </div>`;
