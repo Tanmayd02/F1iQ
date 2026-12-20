@@ -171,6 +171,16 @@ Gold tables, exports the site data and publishes `site/` to the `gh-pages` branc
 GitHub Pages serves the `gh-pages` branch (Settings > Pages > Deploy from a branch).
 The site is at https://tanmayd02.github.io/F1iQ/.
 
+## Publish To Cloudflare Pages
+
+The same built site on the `gh-pages` branch can also be served by Cloudflare Pages (free, commercial use allowed):
+
+1. In the Cloudflare dashboard go to Workers & Pages > Create > Pages > Connect to Git and pick this repository.
+2. Set the production branch to `gh-pages`, framework preset "None", build command empty, build output directory `/`.
+3. Deploy. Every daily data refresh pushes to `gh-pages`, and Cloudflare redeploys automatically.
+
+`site/_headers` sets cache rules on Cloudflare; GitHub Pages ignores it.
+
 ## Run The Streamlit App
 
 ```powershell
