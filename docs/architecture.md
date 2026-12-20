@@ -8,8 +8,8 @@ Bronze is the raw landing zone. Data here should be close to the FastF1 source d
 
 Examples:
 
-- `data/bronze/season=2025/Monaco_Grand_Prix_results.parquet`
-- `data/bronze/monaco_2024_results.parquet`
+- `data/bronze/season=2025/schedule.parquet`
+- `data/bronze/season=2025/round=08/race_results.parquet` and `sprint_results.parquet`
 
 ## Silver
 
@@ -30,11 +30,14 @@ Gold is analytics-ready. These tables should be easy to query from SQL, FastAPI,
 
 Initial Gold tables:
 
+- `dim_events`
 - `fact_race_results`
+- `fact_sprint_results`
 - `dim_drivers`
 - `dim_teams`
 - `driver_standings`
-- `team_standings`
+- `team_standings` (race + sprint points)
+- `driver_standings_progression`, `team_standings_progression`
 
 ## Why This Shape Matters
 

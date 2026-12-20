@@ -1,6 +1,6 @@
-fastf1
-pandas
-pyarrow
-fastapi
-uvicorn
-streamlit
+fastf1==3.10.0
+pandas==3.0.5
+pyarrow==26.0.1
+fastapi==0.168.3
+uvicorn==0.54.0
+streamlit==1.68.0
