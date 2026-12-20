@@ -22,7 +22,8 @@ For race results, Silver adds:
 - `race_slug`
 - consistent snake_case column names
 - numeric positions, laps, and points
-- a `dnf_flag`
+- `round` (calendar order) and `session_type` (race or sprint)
+- `result_group` (finished, dnf, dsq, dns) and `dnf_flag`; lapped cars count as finishers
 
 ## Gold
 
