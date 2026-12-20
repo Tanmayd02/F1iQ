@@ -2,27 +2,47 @@
 
 F1IQ is a beginner-friendly Formula 1 analytics platform for learning modern data engineering.
 
+It covers the 2025 and 2026 seasons and publishes an interactive tracker website on
+GitHub Pages: standings, lap-by-lap timing, sectors and speed traps, tyre strategies,
+pit stops, gaps, weather, a race replay with every car on the track map, a
+two-driver qualifying lap comparison, and a what-if strategy simulator.
+
 The first version runs locally with Python, Pandas, and Parquet. Later versions can add Spark, Databricks, Delta Lake, ML models, RAG, FastAPI, and a Streamlit UI.
 
 ## Current Architecture
 
 ```text
-FastF1 API
-  -> data/bronze   raw race result parquet files
-  -> data/silver   cleaned race result records
-  -> data/gold     analytics tables for apps, SQL, and ML
+FastF1 (results)  +  OpenF1 (laps, tyres, pits, gaps, telemetry, positions)
+  -> data/bronze   raw downloads, one folder per round (not committed)
+  -> data/silver   cleaned records
+  -> data/gold     analytics tables for apps, SQL, and ML (committed)
+  -> site/data     small JSON files for the static website (built in CI)
 ```
+
+### Data sources
+
+- **FastF1** gives official results (race, sprint, qualifying) through the Ergast/Jolpica API.
+- **OpenF1** (https://openf1.org) gives the lap-by-lap timing feed: lap and sector times,
+  speed traps, tyre stints, pit stops, positions, gaps, weather, race control messages,
+  car telemetry and car positions. FastF1's own source for this
+  (livetiming.formula1.com) now needs an F1 TV login, so OpenF1 is used instead.
+- **MultiViewer** gives circuit corners, the track outline and pit lane time loss.
+- Tyre temperatures are not published by F1. Tyre wear is estimated from lap times
+  (`deg_s_per_lap`, fuel corrected), and track temperature comes from the weather feed.
 
 ## Project Layout
 
 ```text
-backend/              FastAPI service, added later
+backend/              FastAPI service
 data/bronze/          Raw data from FastF1
 data/silver/          Cleaned and standardized data
 data/gold/            Analytics-ready tables
 docs/                 Learning notes and architecture docs
-ingestion/            Scripts that collect data
+ingestion/            Scripts that collect data (FastF1 results, OpenF1 tracking)
 transformations/      Scripts that clean and model data
+site/                 Static tracker website (GitHub Pages)
+site_builder/         Exports Gold tables and telemetry to JSON for the site
+pipeline.py           Runs everything for one or more seasons
 streamlit_app.py      Beginner dashboard over Gold tables
 ```
 
@@ -63,7 +83,17 @@ data/gold/season=2025/fact_sprint_results.parquet            Sprint results
 data/gold/season=2025/driver_standings.parquet               race + sprint points
 data/gold/season=2025/team_standings.parquet
 data/gold/season=2025/driver_standings_progression.parquet   points after every round
+data/gold/season=2025/fact_qualifying_results.parquet        Q1, Q2, Q3 and gap to pole
+data/gold/season=2025/fact_laps.parquet                      every lap: sectors, speed traps,
+                                                             tyre and age, position, gaps
+data/gold/season=2025/fact_stints.parquet                    stints with pace and tyre wear
+data/gold/season=2025/fact_pit_stops.parquet                 stop times and tyre changes
+data/gold/season=2025/fact_session_summary.parquet           best sectors, ideal lap, top speed,
+                                                             race pace and consistency
+data/gold/season=2025/fact_weather_summary.parquet           air and track temperature, rain
 ```
+
+A first full download of a season takes about an hour, mostly waiting on the APIs.
 
 ### How results are classified
 
@@ -75,6 +105,7 @@ data/gold/season=2025/driver_standings_progression.parquet   points after every 
 ```powershell
 pip install -r requirements-dev.txt
 python -m pytest
+node --test tests/site/*.test.mjs
 ```
 
 ## Run The API
@@ -94,6 +125,33 @@ http://127.0.0.1:8000/seasons/2025/team-standings
 http://127.0.0.1:8000/seasons/2025/races/monaco_grand_prix/results
 http://127.0.0.1:8000/seasons/2025/races/miami_grand_prix/sprint-results
 ```
+
+## Run The Website Locally
+
+```powershell
+python site_builder/export_site_data.py
+python -m http.server 8000 --directory site
+```
+
+Then open http://localhost:8000. Pages:
+
+- **Season**: standings (Grand Prix + Sprint points), championship progression, teammate
+  head-to-head, calendar.
+- **Drivers**: one driver's season, qualifying against race positions, points against their teammate.
+- **Race**: results, lap times, positions, gaps, tyres and pit stops, sectors and speed traps,
+  weather, **race replay** (all cars on the track map), **quali compare** (two drivers'
+  fastest laps on the map with speed, throttle, brake, gear and gap traces), and the
+  **strategy simulator** (try your own stints, add a safety car, or let it find the fastest
+  strategy; the model is fitted from that race's lap times).
+
+## Publish To GitHub Pages
+
+`.github/workflows/site.yml` runs every day and on demand. It downloads any new sessions
+(keeping raw downloads in the Actions cache), rebuilds Silver and Gold, commits updated
+Gold tables, exports the site data and deploys `site/` to GitHub Pages.
+
+One-time setup: in the repository's Settings > Pages, set Source to "GitHub Actions".
+The site is then at https://tanmayd02.github.io/F1iQ/.
 
 ## Run The Streamlit App
 
