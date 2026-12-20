@@ -22,7 +22,9 @@ export async function renderSeason(app, { season, isCurrent }) {
         </div>
         <div class="controls">
           <a class="btn primary" href="#/compare/${season}/${done[done.length - 1]?.round || 1}">Compare drivers on track →</a>
-          <a class="btn" href="#/race/${season}/${done[done.length - 1]?.round || 1}/replay">Watch race replay</a>
+          <a class="btn" href="#/race/${season}/${done[done.length - 1]?.round || 1}/3d">3D race view</a>
+          <a class="btn" href="#/h2h/${season}">Head-to-head</a>
+          <a class="btn" href="#/whatif/${season}">What if?</a>
         </div>
       </div>
     </div>
@@ -71,7 +73,7 @@ export async function renderSeason(app, { season, isCurrent }) {
 
   app.querySelector("#h2h").innerHTML = data.head_to_head.length ? `
     <table><thead><tr><th>Team</th><th>Drivers</th><th class="num">Quali</th><th class="num">Race</th></tr></thead><tbody>
-    ${data.head_to_head.map((h) => `<tr><td>${teamBar(data.team_colors[h.team])}${esc(h.team)}</td><td>${esc(h.a)} v ${esc(h.b)}</td>
+    ${data.head_to_head.map((h) => `<tr><td>${teamBar(data.team_colors[h.team])}${esc(h.team)}</td><td><a href="#/h2h/${season}/${h.a},${h.b}">${esc(h.a)} v ${esc(h.b)}</a></td>
       <td class="num">${h.quali_a} – ${h.quali_b}</td><td class="num">${h.race_a} – ${h.race_b}</td></tr>`).join("")}
     </tbody></table><p class="note">Only rounds where both regular drivers started.</p>` : '<div class="muted">No data</div>';
 

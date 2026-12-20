@@ -97,6 +97,8 @@ export function renderStrategy({ race, target }) {
           <label>Driver <select id="driver">${Object.keys(model.driver_base_s).sort().map((c) => `<option ${c === driver ? "selected" : ""}>${c}</option>`).join("")}</select></label>
           <label>Safety car on lap <input type="number" id="sc" min="0" max="${model.laps}" placeholder="none" style="width:80px"></label>
         </div>
+        <div class="timeline" id="timeline" title="Drag a pit stop to move it, tap a stint to change tyre"></div>
+        <div class="note" style="margin:-4px 0 10px">Drag the white pit-stop markers to move a stop. Tap a stint to change its tyre.</div>
         <div class="sim-stints" id="stints"></div>
         <div class="controls">
           <button class="btn" id="add">+ Add stint</button>
@@ -135,8 +137,54 @@ export function renderStrategy({ race, target }) {
     target.querySelectorAll(".remove").forEach((el) => el.addEventListener("click", () => { stints.splice(+el.dataset.i, 1); update(); }));
   };
 
+  const timeline = target.querySelector("#timeline");
+  const drawTimeline = () => {
+    let lap = 0;
+    timeline.innerHTML = stints.map((s, i) => {
+      const left = (lap / model.laps) * 100;
+      lap += s.laps;
+      return `<div class="tl-stint" data-i="${i}" style="left:${left}%;width:${(s.laps / model.laps) * 100}%;background:${TYRE_COLORS[s.compound] || "#888"}"><span>${s.compound[0]} ${s.laps}</span></div>
+        ${i < stints.length - 1 ? `<div class="tl-pit" style="left:${(lap / model.laps) * 100}%"><em>L${lap}</em></div>` : ""}`;
+    }).join("");
+  };
+  let drag = null;
+  timeline.addEventListener("pointerdown", (e) => {
+    const rect = timeline.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    let lap = 0; let best = null; let bestD = 16;
+    stints.slice(0, -1).forEach((st, i) => { lap += st.laps; const px = (lap / model.laps) * rect.width; if (Math.abs(px - x) < bestD) { bestD = Math.abs(px - x); best = i; } });
+    if (best == null) {
+      const stint = e.target.closest(".tl-stint");
+      if (stint) {
+        const st = stints[+stint.dataset.i];
+        st.compound = compounds[(compounds.indexOf(st.compound) + 1) % compounds.length];
+        update();
+      }
+      return;
+    }
+    drag = best;
+    timeline.setPointerCapture(e.pointerId);
+  });
+  let pending = false;
+  timeline.addEventListener("pointermove", (e) => {
+    if (drag == null) return;
+    const rect = timeline.getBoundingClientRect();
+    const lapAt = Math.round(((e.clientX - rect.left) / rect.width) * model.laps);
+    const before = stints.slice(0, drag).reduce((a, st) => a + st.laps, 0);
+    const pair = stints[drag].laps + stints[drag + 1].laps;
+    const first = Math.max(1, Math.min(pair - 1, lapAt - before));
+    if (first === stints[drag].laps) return;
+    stints[drag].laps = first;
+    stints[drag + 1].laps = pair - first;
+    if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; update(); }); }
+  });
+  const endDrag = () => { drag = null; };
+  timeline.addEventListener("pointerup", endDrag);
+  timeline.addEventListener("pointercancel", endDrag);
+
   const update = () => {
     drawStints();
+    drawTimeline();
     const base = model.driver_base_s[driver];
     const used = stints.reduce((a, s) => a + s.laps, 0);
     const check = target.querySelector("#check");

@@ -53,6 +53,8 @@ def main() -> None:
                         help="Only download results, not OpenF1 lap and telemetry data")
     parser.add_argument("--force", action="store_true", help="Re-download Bronze data")
     parser.add_argument("--export-site", action="store_true", help="Also export JSON for the static site")
+    parser.add_argument("--history", action="store_true",
+                        help="Also download results history since 1950 and build driver and team profiles")
     args = parser.parse_args()
     seasons = sorted(set(args.season))
 
@@ -74,10 +76,20 @@ def main() -> None:
         except FileNotFoundError as exc:
             print(f"Season {season}: skipped ({exc})")
 
+    if args.history and not args.skip_ingest:
+        from ingestion import ingest_history
+
+        try:
+            ingest_history.run(start=1950, end=max(seasons))
+        except Exception as exc:  # noqa: BLE001 - history is optional; keep the rest of the run
+            print(f"History download failed: {exc}")
+
     if args.export_site:
+        from site_builder import build_history
         from site_builder.export_site_data import export
 
         export(built)
+        build_history.main()
 
 
 if __name__ == "__main__":

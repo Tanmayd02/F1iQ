@@ -4,9 +4,11 @@ import { onResize } from "../lifecycle.js";
 import { renderReplay } from "./replay.js";
 import { trackHero } from "../tracks.js";
 import { renderStrategy } from "./strategy.js";
+import { render3d } from "./view3d.js";
 
 const TABS = [
   ["results", "Results"],
+  ["3d", "3D view"],
   ["laps", "Lap times"],
   ["positions", "Positions"],
   ["gaps", "Gaps"],
@@ -20,7 +22,7 @@ const TABS = [
 
 const STATUS_COLORS = { SC: "#ffd23f", VSC: "#ffb03f", RED: "#e10600" };
 
-export async function renderRace(app, { season, round, tab, index, isCurrent }) {
+export async function renderRace(app, { season, round, tab, lap, index, isCurrent }) {
   const pad = String(round).padStart(2, "0");
   const race = await load(`${season}/${pad}/race.json`);
   if (!isCurrent()) return;
@@ -33,7 +35,7 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
   const hasLaps = Boolean(race.sessions.race || race.sessions.sprint);
   const available = {
     laps: hasLaps, positions: hasLaps, gaps: hasLaps, tyres: hasLaps, sectors: Object.keys(race.sessions).length > 0,
-    weather: Boolean(race.sessions.race?.weather), replay: race.has_replay, compare: race.has_quali_telemetry,
+    weather: Boolean(race.sessions.race?.weather), "3d": race.has_3d, replay: race.has_replay, compare: race.has_quali_telemetry,
     strategy: Boolean(race.strategy?.compounds && Object.keys(race.strategy.compounds).length),
   };
 
@@ -57,7 +59,7 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
 
   const target = app.querySelector("#tab");
   if (tab === "quali") { location.replace(`#/compare/${season}/${round}`); return; }
-  const ctx = { season, round, race, target, isCurrent };
+  const ctx = { season, round, race, target, isCurrent, lap };
   if (tab !== "results" && !available[tab]) {
     target.innerHTML = '<div class="empty">This data is not available for this race.</div>';
     return;
@@ -70,6 +72,7 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
     tyres: renderTyres,
     sectors: renderSectors,
     weather: renderWeather,
+    "3d": render3d,
     replay: renderReplay,
     strategy: renderStrategy,
   };
@@ -77,6 +80,12 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
 }
 
 // ------------------------------------------------------------------ shared bits
+
+/** Clicking a lap on a race chart opens the replay at that lap. */
+function lapJump(race, session, season, round) {
+  if (session !== "race" || !race.has_replay) return {};
+  return { onClick: (lap) => { location.hash = `#/race/${season}/${round}/replay/${Math.max(1, lap)}`; } };
+}
 
 function driverColor(race, code) {
   return race.drivers[code]?.color || "#888";
@@ -196,7 +205,7 @@ function qualiTable(race) {
 
 // ------------------------------------------------------------------ lap times
 
-function renderLapTimes({ race, target }) {
+function renderLapTimes({ race, target, season, round }) {
   let session = race.sessions.race ? "race" : "sprint";
   let selected = null;
   let cleanOnly = true;
@@ -223,7 +232,7 @@ function renderLapTimes({ race, target }) {
     }).filter(Boolean);
     lineChart(target.querySelector("#chart"), series, {
       height: 380, xLabel: "Lap", yLabel: "Lap time", yFormat: lapTime, tooltipTitle: (x) => `Lap ${x}`,
-      bands: statusBands(data),
+      bands: statusBands(data), ...lapJump(race, session, season, round),
     });
     const summary = data.summary.filter((s) => s.median_clean_lap_s).sort((a, b) => a.median_clean_lap_s - b.median_clean_lap_s);
     const best = summary[0]?.median_clean_lap_s;
@@ -245,7 +254,7 @@ function renderLapTimes({ race, target }) {
 
 // ------------------------------------------------------------------ positions
 
-function renderPositions({ race, target }) {
+function renderPositions({ race, target, season, round }) {
   let session = race.sessions.race ? "race" : "sprint";
   target.innerHTML = `<div class="panel"><div class="controls">${sessionPicker(race, session)}</div><div id="chart"></div>
     <p class="note">Position at the end of every lap. Hover to see the running order.</p></div>`;
@@ -264,7 +273,7 @@ function renderPositions({ race, target }) {
     lineChart(target.querySelector("#chart"), series, {
       height: 520, invertY: true, yMin: 1, yMax: codes.length, xLabel: "Lap", yLabel: "Position", step: false,
       yTicks: [1, 5, 10, 15, 20].filter((v) => v <= codes.length),
-      tooltipTitle: (x) => (x === 0 ? "Grid" : `Lap ${x}`), tooltipFormat: (v) => `P${v}`, bands: statusBands(data),
+      tooltipTitle: (x) => (x === 0 ? "Grid" : `Lap ${x}`), tooltipFormat: (v) => `P${v}`, bands: statusBands(data), ...lapJump(race, session, season, round),
     });
   };
   bindSessionPicker(target, (s) => { session = s; draw(); });
@@ -274,7 +283,7 @@ function renderPositions({ race, target }) {
 
 // ------------------------------------------------------------------ gaps
 
-function renderGaps({ race, target }) {
+function renderGaps({ race, target, season, round }) {
   let session = race.sessions.race ? "race" : "sprint";
   let selected;
   target.innerHTML = `<div class="panel"><div class="controls">${sessionPicker(race, session)}
@@ -293,7 +302,7 @@ function renderGaps({ race, target }) {
     lineChart(target.querySelector("#chart"), series, {
       height: 420, invertY: true, xLabel: "Lap", yLabel: mode === "gap" ? "Seconds behind leader" : "Seconds to car ahead",
       yFormat: (v) => v.toFixed(1), tooltipFormat: (v) => `+${v.toFixed(3)}s`, tooltipTitle: (x) => `Lap ${x}`,
-      bands: statusBands(data), yMin: 0,
+      bands: statusBands(data), yMin: 0, ...lapJump(race, session, season, round),
     });
   };
   const setup = () => {

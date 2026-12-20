@@ -4,6 +4,10 @@ import { renderSeason } from "./views/season.js";
 import { renderRace } from "./views/race.js";
 import { renderDrivers } from "./views/drivers.js";
 import { renderCompare } from "./views/compare.js";
+import { renderDriversIndex, renderDriver, renderTeamsIndex, renderTeam } from "./views/people.js";
+import { renderHistory } from "./views/history.js";
+import { renderH2H } from "./views/h2h.js";
+import { renderWhatIf } from "./views/whatif.js";
 import { runCleanup } from "./lifecycle.js";
 
 const app = document.getElementById("app");
@@ -24,9 +28,11 @@ function latestSeason() {
 function renderNav(season, view) {
   nav.innerHTML = [
     ["season", `#/season/${season}`, "Season"],
-    ["drivers", `#/drivers/${season}`, "Drivers"],
     ["race", `#/race/${season}/${latestRound(season)}`, "Races"],
-    ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare drivers"],
+    ["drivers", `#/drivers/${season}`, "Drivers"],
+    ["teams", `#/teams/${season}`, "Teams"],
+    ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare"],
+    ["history", "#/history", "History"],
   ].map(([key, href, label]) => `<a href="${href}" class="${key === view ? "active" : ""}">${label}</a>`).join("");
 }
 
@@ -41,18 +47,34 @@ async function route() {
   runCleanup();
   hideTooltip();
   const { view, args } = parseRoute();
-  const season = Number(args[0]) || latestSeason();
+  const asked = Number(args[0]);
+  const season = index.seasons.some((s) => s.season === asked) ? asked : latestSeason();
   seasonSelect.value = String(season);
-  renderNav(season, view);
+  const navView = { driver: "drivers", team: "teams", h2h: "compare", whatif: "season" }[view] || view;
+  renderNav(season, navView);
   app.innerHTML = '<div class="loading">Loading…</div>';
   try {
     const isCurrent = () => token === renderToken;
     if (view === "race") {
-      await renderRace(app, { season, round: Number(args[1]) || latestRound(season), tab: args[2] || "results", index, isCurrent });
+      await renderRace(app, { season, round: Number(args[1]) || latestRound(season), tab: args[2] || "results", lap: Number(args[3]) || null, index, isCurrent });
     } else if (view === "compare") {
       await renderCompare(app, { season, round: Number(args[1]) || latestRound(season), drivers: args[2] ? args[2].split(",") : [], index, isCurrent });
-    } else if (view === "drivers") {
+    } else if (view === "drivers" && args[1]) {
       await renderDrivers(app, { season, driver: args[1], isCurrent });
+    } else if (view === "drivers") {
+      await renderDriversIndex(app, { season, isCurrent });
+    } else if (view === "driver") {
+      await renderDriver(app, { id: args[0], index, isCurrent });
+    } else if (view === "teams") {
+      await renderTeamsIndex(app, { season, isCurrent });
+    } else if (view === "team") {
+      await renderTeam(app, { id: args[0], isCurrent });
+    } else if (view === "whatif") {
+      await renderWhatIf(app, { season, isCurrent });
+    } else if (view === "h2h") {
+      await renderH2H(app, { season, pair: args[1] ? args[1].split(",") : [], isCurrent });
+    } else if (view === "history") {
+      await renderHistory(app, { season: asked || null, index, isCurrent });
     } else {
       await renderSeason(app, { season, isCurrent });
     }
@@ -76,7 +98,7 @@ async function start() {
   seasonSelect.addEventListener("change", () => {
     const { view } = parseRoute();
     const season = seasonSelect.value;
-    location.hash = view === "drivers" ? `#/drivers/${season}` : view === "compare" ? `#/compare/${season}` : `#/season/${season}`;
+    location.hash = ["drivers", "teams", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
   });
   document.getElementById("generated").textContent = `Updated ${new Date(index.generated_at).toLocaleString()}`;
   window.addEventListener("hashchange", route);

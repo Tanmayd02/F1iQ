@@ -2,7 +2,7 @@ import { load, esc } from "../data.js";
 import { cleanup, onResize } from "../lifecycle.js";
 import { canRecord, startRecording } from "../video.js";
 
-const SPEEDS = [1, 2, 5, 10, 20, 50];
+const SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
 
 /** Rotate and fit track coordinates into a canvas. */
 export function makeProjection(xs, ys, rotationDeg, width, height, padding = 30) {
@@ -70,7 +70,7 @@ function trackStatusAt(events, t) {
   return status;
 }
 
-export async function renderReplay({ season, round, race, target, isCurrent }) {
+export async function renderReplay({ season, round, race, target, isCurrent, lap: startLap }) {
   target.innerHTML = '<div class="loading">Loading car positions…</div>';
   const replay = await load(`${season}/${String(round).padStart(2, "0")}/replay.json`);
   if (!isCurrent()) return;
@@ -108,6 +108,10 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
 
   const raceStart = replay.race_start ?? replay.start;
   let t = raceStart - 20;
+  if (startLap > 1) {
+    const ends = (replay.lap_ends[leaderCode] || []).filter((e) => e != null);
+    if (ends[startLap - 2] != null) t = ends[startLap - 2] + 1;
+  }
   let playing = false;
   let speed = 5;
   let lastBoard = 0;
@@ -128,19 +132,94 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
         </div>
         <canvas id="canvas"></canvas>
         <input type="range" class="scrubber" id="scrub" min="${replay.start}" max="${replay.end}" step="1" value="${t}">
-        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Click any number of drivers in the order on the right to follow them and see the gaps between them. Record video saves what plays on the map (press it again to stop).</p>
+        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Tap cars on the map or names in the order to follow them and see the gaps. Scroll or pinch to zoom into any corner, drag to move, double-click to reset. Record video saves what plays on the map (press it again to stop).</p>
       </div>
       <div class="panel"><h2>Order</h2><div id="duel" class="muted" style="margin-bottom:8px"></div><div class="leaderboard" id="board"></div></div>
     </div>`;
 
   const canvas = target.querySelector("#canvas");
+  // Zoom and pan: wheel or pinch to zoom, drag to pan, double-click to reset.
+  let base;
+  const zoom = { k: 1, cx: 0, cy: 0, dx: 0, dy: 0 };
+  const zoomAt = (factor, x, y) => {
+    const k = Math.max(1, Math.min(12, zoom.k * factor));
+    // Keep the point under the pointer still.
+    const wx = (x - zoom.cx - zoom.dx) / zoom.k + zoom.cx;
+    const wy = (y - zoom.cy - zoom.dy) / zoom.k + zoom.cy;
+    zoom.k = k;
+    zoom.dx = x - zoom.cx - (wx - zoom.cx) * k;
+    zoom.dy = y - zoom.cy - (wy - zoom.cy) * k;
+    if (k === 1) { zoom.dx = 0; zoom.dy = 0; }
+    lastBoard = 0;
+    draw();
+  };
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  const pointers = new Map();
+  let pinch = null; let dragFrom = null; let moved = false;
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    moved = false;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    } else dragFrom = [e.clientX, e.clientY, zoom.dx, zoom.dy];
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    const r = canvas.getBoundingClientRect();
+    if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      zoomAt(d / pinch, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top);
+      pinch = d; moved = true;
+    } else if (dragFrom && zoom.k > 1) {
+      const dx = e.clientX - dragFrom[0]; const dy = e.clientY - dragFrom[1];
+      if (Math.hypot(dx, dy) > 4) moved = true;
+      zoom.dx = dragFrom[2] + dx; zoom.dy = dragFrom[3] + dy;
+      draw();
+    }
+  });
+  const release = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (e.type === "pointerup" && !moved && pointers.size === 0) pickCar(e);
+    if (pointers.size === 0) dragFrom = null;
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+  canvas.addEventListener("dblclick", () => { zoom.k = 1; zoom.dx = 0; zoom.dy = 0; draw(); });
+  canvas.style.touchAction = "none";
+  // Click a car on the map to follow it.
+  const pickCar = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left; const y = e.clientY - r.top;
+    let best = null; let bestD = 18 * 18;
+    for (const code of codes) {
+      const pos = carPosition(replay.cars[code], t, replay.step);
+      if (!pos) continue;
+      const [px, py] = project(pos[0], pos[1]);
+      const d = (px - x) ** 2 + (py - y) ** 2;
+      if (d < bestD) { bestD = d; best = code; }
+    }
+    if (!best) return;
+    if (selected.has(best)) selected.delete(best); else selected.add(best);
+    lastBoard = 0;
+    draw();
+  };
   let view;
   let project;
   const resize = () => {
     view = setupCanvas(canvas, Math.min(620, Math.max(360, canvas.parentElement.clientWidth * 0.62)));
     const tower = towerWidth();
     const p = makeProjection(trackX, trackY, replay.rotation || 0, view.width - tower, view.height - 40);
-    project = (x, y) => { const [px, py] = p(x, y); return [px + tower, py + 40]; };
+    base = (x, y) => { const [px, py] = p(x, y); return [px + tower, py + 40]; };
+    project = (x, y) => { const [px, py] = base(x, y); return [(px - zoom.cx) * zoom.k + zoom.cx + zoom.dx, (py - zoom.cy) * zoom.k + zoom.cy + zoom.dy]; };
     draw();
   };
 
@@ -243,7 +322,7 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
       ctx.lineWidth = isSelected ? 2.5 : 1;
       ctx.strokeStyle = isSelected ? "#fff" : "#0d0f14";
       ctx.stroke();
-      if (isSelected || selected.size === 0) {
+      if (isSelected || selected.size === 0 || zoom.k >= 2) {
         ctx.font = "bold 11px system-ui";
         ctx.fillStyle = "#fff";
         ctx.fillText(row.code, px + 10, py + 4);

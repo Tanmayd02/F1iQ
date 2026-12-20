@@ -213,6 +213,40 @@ def fastest_lap_telemetry(session_key: int, laps: pd.DataFrame, drivers: pd.Data
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def track_elevation(session_key: int, laps: pd.DataFrame) -> pd.DataFrame:
+    """X, Y and Z (elevation) along the fastest lap of the session, for the 3D track."""
+    timed = laps.dropna(subset=["lap_duration", "date_start"])
+    if timed.empty:
+        return pd.DataFrame()
+    lap = timed.loc[timed["lap_duration"].idxmin()]
+    start = pd.Timestamp(lap["date_start"])
+    start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+    end = start + pd.Timedelta(seconds=float(lap["lap_duration"]))
+    location = openf1(
+        "location", session_key=session_key, driver_number=int(lap["driver_number"]),
+        **{"date>": start.isoformat(), "date<": end.isoformat()},
+    )
+    if location.empty or "z" not in location:
+        return pd.DataFrame()
+    location = location.assign(time_s=(parse_dates(location) - start).dt.total_seconds())
+    return location[["time_s", "x", "y", "z"]].dropna().sort_values("time_s").reset_index(drop=True)
+
+
+def backfill_elevation(season: int) -> None:
+    """Fetch the elevation lap for rounds ingested before it was part of the pipeline."""
+    for out_dir in sorted((BRONZE_ROOT / f"season={season}").glob("round=*/openf1")):
+        target = out_dir / "track_elevation.parquet"
+        laps_path = out_dir / "qualifying_laps.parquet"
+        meta_path = out_dir / "meta.json"
+        if target.exists() or not laps_path.exists() or not meta_path.exists():
+            continue
+        key = json.loads(meta_path.read_text())["sessions"]["qualifying"]["session_key"]
+        elevation = track_elevation(int(key), pd.read_parquet(laps_path))
+        if not elevation.empty:
+            write_parquet(elevation, target)
+            print(f"  {out_dir.parent.name}: elevation saved ({len(elevation)} points)")
+
+
 def race_positions(session: dict, drivers: pd.DataFrame) -> pd.DataFrame:
     t0 = pd.Timestamp(session["date_start"]).tz_convert("UTC")
 
@@ -302,6 +336,9 @@ def ingest_session(session: dict, session_type: str, out_dir: Path, force: bool)
         telemetry = fastest_lap_telemetry(key, frames["laps"], frames["drivers"])
         if not telemetry.empty:
             write_parquet(telemetry, out_dir / "qualifying_telemetry.parquet")
+        elevation = track_elevation(key, frames["laps"])
+        if not elevation.empty:
+            write_parquet(elevation, out_dir / "track_elevation.parquet")
 
     done_marker.touch()
     print(f"  {session_type}: saved {len(frames['laps'])} laps")
@@ -351,6 +388,7 @@ def ingest_season(season: int, force: bool = False, rounds: list[int] | None = N
             save_circuit(meta["circuit_key"], season, out_dir)
         (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
 
+    backfill_elevation(season)
     print("OpenF1 ingestion complete")
 
 

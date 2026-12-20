@@ -4,8 +4,10 @@ F1IQ is a beginner-friendly Formula 1 analytics platform for learning modern dat
 
 It covers the 2025 and 2026 seasons and publishes an interactive tracker website on
 GitHub Pages: standings, lap-by-lap timing, sectors and speed traps, tyre strategies,
-pit stops, gaps, weather, a race replay with every car on the track map, a
-two-driver qualifying lap comparison, and a what-if strategy simulator.
+pit stops, gaps, weather, a 2D race replay and a 3D race view with every car on the
+real track (with elevation), multi-driver qualifying lap comparisons, season
+head-to-heads, a strategy simulator, championship what-ifs, and driver and team
+profiles with results history back to 1950.
 
 The first version runs locally with Python, Pandas, and Parquet. Later versions can add Spark, Databricks, Delta Lake, ML models, RAG, FastAPI, and a Streamlit UI.
 
@@ -27,6 +29,11 @@ FastF1 (results)  +  OpenF1 (laps, tyres, pits, gaps, telemetry, positions)
   car telemetry and car positions. FastF1's own source for this
   (livetiming.formula1.com) now needs an F1 TV login, so OpenF1 is used instead.
 - **MultiViewer** gives circuit corners, the track outline and pit lane time loss.
+- **Jolpica** (the Ergast successor) gives results and standings back to 1950 for the
+  history pages and driver and team careers (`ingestion/ingest_history.py`, kept in
+  `data/history/`). Lap data only exists for recent seasons.
+- **Wikipedia** bios and freely licensed photos are loaded in the visitor's browser,
+  with credits shown next to each photo.
 - Tyre temperatures are not published by F1. Tyre wear is estimated from lap times
   (`deg_s_per_lap`, fuel corrected), and track temperature comes from the weather feed.
 
@@ -41,7 +48,8 @@ docs/                 Learning notes and architecture docs
 ingestion/            Scripts that collect data (FastF1 results, OpenF1 tracking)
 transformations/      Scripts that clean and model data
 site/                 Static tracker website (GitHub Pages)
-site_builder/         Exports Gold tables and telemetry to JSON for the site
+site_builder/         Exports Gold tables, telemetry and history to JSON for the site
+data/history/         Results history since 1950 (gzipped JSON, committed)
 pipeline.py           Runs everything for one or more seasons
 streamlit_app.py      Beginner dashboard over Gold tables
 ```
@@ -130,6 +138,8 @@ http://127.0.0.1:8000/seasons/2025/races/miami_grand_prix/sprint-results
 
 ```powershell
 python site_builder/export_site_data.py
+python ingestion/ingest_history.py      # once; results history since 1950
+python site_builder/build_history.py
 python -m http.server 8000 --directory site
 ```
 
@@ -137,12 +147,20 @@ Then open http://localhost:8000. Pages:
 
 - **Season**: standings (Grand Prix + Sprint points), championship progression, teammate
   head-to-head, calendar.
-- **Drivers**: one driver's season, qualifying against race positions, points against their teammate.
+- **Drivers** and **Teams**: the current grid and every driver and team since 1950, with
+  career stats, records and fun facts worked out from the results, a Wikipedia bio and
+  photo, and (for teams) a 3D car in the team's colours. Each driver also has a
+  season page with qualifying, race positions and points against their teammate.
+- **Compare**: two or more drivers' fastest qualifying laps raced on the track map, with
+  video recording, plus a whole-season **head-to-head** (qualifying gap, race pace, tyre wear).
+- **History**: every season since 1950 with podiums, poles and final standings.
+- **What if?**: change any race's top ten and see the championship change.
 - **Race**: results, lap times, positions, gaps, tyres and pit stops, sectors and speed traps,
-  weather, **race replay** (all cars on the track map), **quali compare** (two drivers'
-  fastest laps on the map with speed, throttle, brake, gear and gap traces), and the
+  weather, **3D view** (every car on the real track with elevation; TV, chase, onboard
+  with a live dashboard, helicopter and free cameras), **race replay** (all cars on the
+  track map, zoom and pan, click a lap on any chart to jump there), and the
   **strategy simulator** (try your own stints, add a safety car, or let it find the fastest
-  strategy; the model is fitted from that race's lap times).
+  strategy, or drag pit stops on a timeline; the model is fitted from that race's lap times).
 
 ## Publish To GitHub Pages
 
