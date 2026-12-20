@@ -94,6 +94,34 @@ export function buildCar(scheme, compoundColor = "#e8e8e8") {
   return car;
 }
 
+function canvasTexture(size, paint, repeat = true) {
+  const canvas = document.createElement("canvas");
+  canvas.width = size; canvas.height = size;
+  paint(canvas.getContext("2d"), size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) { texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping; }
+  texture.anisotropy = 4;
+  return texture;
+}
+
+const noise = (ctx, size, base, spread, count) => {
+  ctx.fillStyle = base; ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < count; i += 1) {
+    const v = Math.floor((Math.random() - 0.5) * spread);
+    ctx.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${Math.abs(v) / 255})`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+  }
+};
+
+function skyTexture() {
+  return canvasTexture(256, (ctx, size) => {
+    const g = ctx.createLinearGradient(0, 0, 0, size);
+    g.addColorStop(0, "#2f6db5"); g.addColorStop(0.55, "#8cbbe6"); g.addColorStop(1, "#dce9f2");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
+  }, false);
+}
+
 function labelSprite(text, color) {
   const canvas = document.createElement("canvas");
   canvas.width = 128; canvas.height = 48;
@@ -107,8 +135,9 @@ function labelSprite(text, color) {
   ctx.fillText(text, 20, 35);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
-  sprite.scale.set(2.6, 1, 1);
+  // Constant size on screen, so every car can be found from any distance.
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, sizeAttenuation: false }));
+  sprite.scale.set(0.075, 0.028, 1);
   sprite.renderOrder = 10;
   return sprite;
 }
@@ -131,8 +160,11 @@ function buildTrack(points, corners) {
     normals.push(normal);
     left.push(normal);
   }
+  let along = 0;
+  const vs = points.map((p, i) => { if (i) along += p.distanceTo(points[i - 1]); return along; });
   const ribbon = (inner, outer, lift, colorFn) => {
     const positions = [];
+    const uvs = [];
     const colors = [];
     const index = [];
     for (let i = 0; i <= n; i += 1) {
@@ -142,6 +174,8 @@ function buildTrack(points, corners) {
       positions.push(p.x + nn.x * inner, p.y + lift, p.z + nn.z * inner, p.x + nn.x * outer, p.y + lift, p.z + nn.z * outer);
       const c = new THREE.Color(colorFn(k));
       colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      const v = (i === n ? along + points[0].distanceTo(points[n - 1]) : vs[k]) / 8;
+      uvs.push(inner / 8, v, outer / 8, v);
       if (i < n) {
         const j = i * 2;
         index.push(j, j + 1, j + 2, j + 1, j + 3, j + 2);
@@ -150,15 +184,18 @@ function buildTrack(points, corners) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(index);
     geometry.computeVertexNormals();
     return geometry;
   };
   const half = TRACK_WIDTH / 2;
-  const mat = (opts = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, ...opts });
+  // Polygon offset keeps the track drawn on top of the terrain where the two nearly touch.
+  const mat = (opts = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, ...opts });
 
   // Asphalt, with the start/finish line chequered at index 0
-  const asphalt = new THREE.Mesh(ribbon(-half, half, 0.02, (k) => (k === 0 ? "#f2f2f2" : "#34353b")), mat());
+  const asphaltMap = canvasTexture(256, (ctx, size) => noise(ctx, size, "#ffffff", 120, 9000));
+  const asphalt = new THREE.Mesh(ribbon(-half, half, 0.06, (k) => (k === 0 ? "#f2f2f2" : "#4a4b52")), mat({ map: asphaltMap }));
   asphalt.receiveShadow = true;
   group.add(asphalt);
 
@@ -170,12 +207,13 @@ function buildTrack(points, corners) {
     for (let o = -6; o <= 6; o += 1) nearCorner[(best + o + n) % n] = true;
   }
   const kerbColor = (k) => (nearCorner[k] ? (k % 2 ? "#e10600" : "#f4f4f4") : "#e8e8e8");
-  group.add(new THREE.Mesh(ribbon(half - 0.2, half + 1.2, 0.03, kerbColor), mat()));
-  group.add(new THREE.Mesh(ribbon(-half - 1.2, -half + 0.2, 0.03, kerbColor), mat()));
-  // Run-off and grass on both sides, then a skirt down to the ground
-  const grass = (k) => (nearCorner[k] ? "#7d7258" : "#2f6b34");
-  group.add(new THREE.Mesh(ribbon(half + 1.2, half + 30, -0.02, grass), mat()));
-  group.add(new THREE.Mesh(ribbon(-half - 30, -half - 1.2, -0.02, grass), mat()));
+  group.add(new THREE.Mesh(ribbon(half - 0.2, half + 1.2, 0.08, kerbColor), mat()));
+  group.add(new THREE.Mesh(ribbon(-half - 1.2, -half + 0.2, 0.08, kerbColor), mat()));
+  // Gravel or tarmac run-off on the outside of corners
+  const runoff = (k) => (nearCorner[k] ? "#b9a77f" : "#5d8a4a");
+  const gravelMap = canvasTexture(128, (ctx, size) => noise(ctx, size, "#ffffff", 160, 3000));
+  group.add(new THREE.Mesh(ribbon(half + 1.2, half + 14, 0.04, runoff), mat({ map: gravelMap })));
+  group.add(new THREE.Mesh(ribbon(-half - 14, -half - 1.2, 0.04, runoff), mat({ map: gravelMap })));
   // Barriers
   const wall = (offset) => {
     const positions = [];
@@ -184,7 +222,7 @@ function buildTrack(points, corners) {
       const k = i % n;
       const p = points[k];
       const nn = normals[k];
-      positions.push(p.x + nn.x * offset, p.y, p.z + nn.z * offset, p.x + nn.x * offset, p.y + 1.1, p.z + nn.z * offset);
+      positions.push(p.x + nn.x * offset, p.y - 0.5, p.z + nn.z * offset, p.x + nn.x * offset, p.y + 1.1, p.z + nn.z * offset);
       if (i < n) { const j = i * 2; index.push(j, j + 1, j + 2, j + 1, j + 3, j + 2); }
     }
     const geometry = new THREE.BufferGeometry();
@@ -193,8 +231,51 @@ function buildTrack(points, corners) {
     geometry.computeVertexNormals();
     return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#c8c8cc", roughness: 0.8, side: THREE.DoubleSide }));
   };
-  group.add(wall(half + 30));
-  group.add(wall(-half - 30));
+  group.add(wall(half + 14));
+  group.add(wall(-half - 14));
+
+  // Pit building on one side of the main straight, grandstands on the other
+  const straight = [];
+  for (let i = -28; i <= 6; i += 1) straight.push((i + n) % n);
+  const crowd = canvasTexture(128, (ctx, size) => {
+    ctx.fillStyle = "#30303a"; ctx.fillRect(0, 0, size, size);
+    const colors = ["#e10600", "#ff8000", "#ffffff", "#1e5bc6", "#ffd23f", "#00a19c", "#e8e8e8"];
+    for (let y = 0; y < size; y += 4) for (let x = 0; x < size; x += 3) {
+      ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+      ctx.fillRect(x, y, 2, 3);
+    }
+  });
+  const pitMat = material("#e9e9ee", { metalness: 0.1, roughness: 0.7 });
+  const glass = material("#2b3d55", { metalness: 0.6, roughness: 0.2 });
+  const standMat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
+  const roofMat = material("#d8d8de");
+  for (let j = 0; j < straight.length - 1; j += 2) {
+    const k = straight[j];
+    const p = points[k];
+    const q = points[straight[j + 1]];
+    const nn = normals[k];
+    const yaw = Math.atan2(q.x - p.x, q.z - p.z);
+    const len = p.distanceTo(q) * 2 + 0.5;
+    const pit = box(16, 9, len, pitMat);
+    pit.position.set(p.x - nn.x * (half + 26), p.y + 4.5, p.z - nn.z * (half + 26));
+    pit.rotation.y = yaw;
+    group.add(pit);
+    const win = box(16.2, 2, len, glass);
+    win.position.set(pit.position.x, p.y + 6.5, pit.position.z);
+    win.rotation.y = yaw;
+    group.add(win);
+    for (let row = 0; row < 5; row += 1) {
+      const step = box(4, 1.6 + row * 1.6, len, standMat);
+      const off = half + 22 + row * 4;
+      step.position.set(p.x + nn.x * off, p.y + (1.6 + row * 1.6) / 2, p.z + nn.z * off);
+      step.rotation.y = yaw;
+      group.add(step);
+    }
+    const roof = box(22, 0.4, len, roofMat);
+    roof.position.set(p.x + nn.x * (half + 30), p.y + 11, p.z + nn.z * (half + 30));
+    roof.rotation.y = yaw;
+    group.add(roof);
+  }
 
   // Gantry over the start line
   const p0 = points[0];
@@ -209,6 +290,74 @@ function buildTrack(points, corners) {
   beam.position.set(p0.x, p0.y + 7, p0.z);
   beam.rotation.y = Math.atan2(n0.x, n0.z) + Math.PI / 2;
   group.add(beam);
+  return group;
+}
+
+/** Rolling grass terrain that follows the track's hills and sits just under it. */
+function buildTerrain(points, grassMap) {
+  const sample = points.filter((_, i) => i % 4 === 0);
+  let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+  for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
+  const margin = Math.max(maxX - minX, maxZ - minZ) * 0.6 + 400;
+  minX -= margin; maxX += margin; minZ -= margin; maxZ += margin;
+  const minY = Math.min(...points.map((p) => p.y));
+  const heightAt = (x, z) => {
+    let wsum = 0; let hsum = 0; let nearest = Infinity; let nearestY = 0;
+    for (const p of sample) {
+      const d2 = (p.x - x) ** 2 + (p.z - z) ** 2 + 1;
+      const w = 1 / (d2 * d2);
+      wsum += w; hsum += w * p.y;
+      if (d2 < nearest) { nearest = d2; nearestY = p.y; }
+    }
+    const d = Math.sqrt(nearest);
+    const far = hsum / wsum;
+    // Hug the track closely, then flatten out away from it.
+    const t = Math.min(1, Math.max(0, (d - 25) / 160));
+    const h = nearestY * (1 - t) + far * t;
+    const edge = Math.min(1, Math.max(0, (d - 400) / 1200));
+    return h * (1 - edge) + minY * edge - (d < 40 ? 1.2 : 0.6);
+  };
+  const segments = 200;
+  const geometry = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, segments, segments);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) pos.setY(i, heightAt(pos.getX(i), pos.getZ(i)));
+  geometry.computeVertexNormals();
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, pos.getX(i) / 30, pos.getZ(i) / 30);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#4f8a3c", map: grassMap, roughness: 1, side: THREE.DoubleSide }));
+  mesh.receiveShadow = true;
+  return { mesh, heightAt };
+}
+
+function buildTrees(points, heightAt, count) {
+  const group = new THREE.Group();
+  let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+  for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
+  const pad = 250;
+  const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(4, 11, 7), new THREE.MeshStandardMaterial({ color: "#2d5a27", roughness: 1 }), count);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.6, 3, 5), new THREE.MeshStandardMaterial({ color: "#5a3d24", roughness: 1 }), count);
+  const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const scale = new THREE.Vector3(); const at = new THREE.Vector3();
+  let placed = 0; let tries = 0;
+  // Trees grow in clumps away from the track.
+  while (placed < count && tries < count * 30) {
+    tries += 1;
+    const x = minX - pad + Math.random() * (maxX - minX + 2 * pad);
+    const z = minZ - pad + Math.random() * (maxZ - minZ + 2 * pad);
+    let near = Infinity;
+    for (let i = 0; i < points.length; i += 3) near = Math.min(near, (points[i].x - x) ** 2 + (points[i].z - z) ** 2);
+    if (near < 45 * 45 || (near > 220 * 220 && Math.random() < 0.7)) continue;
+    const s = 0.7 + Math.random() * 0.8;
+    const y = heightAt(x, z);
+    scale.set(s, s, s);
+    m.compose(at.set(x, y + 1.5 * s, z), q, scale); trunks.setMatrixAt(placed, m);
+    m.compose(at.set(x, y + 3 * s + 5.5 * s, z), q, scale); crowns.setMatrixAt(placed, m);
+    placed += 1;
+  }
+  crowns.count = placed; trunks.count = placed;
+  crowns.castShadow = true;
+  group.add(crowns, trunks);
   return group;
 }
 
@@ -300,8 +449,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#8fb4d8");
-  scene.fog = new THREE.Fog("#8fb4d8", 600, 4200);
+  scene.background = skyTexture();
+  scene.fog = new THREE.Fog("#c9dcea", 600, 4200);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 9000);
   scene.add(new THREE.HemisphereLight("#dfefff", "#3d5a2a", 1.2));
   const sun = new THREE.DirectionalLight("#fff6e0", 2.2);
@@ -314,20 +463,26 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   let exaggerate = 1;
   let points; let trackGroup; let locate; let cumulative;
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(12000, 48), new THREE.MeshStandardMaterial({ color: "#3f6b3a", roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
+  const grassMap = canvasTexture(256, (ctx, size) => {
+    noise(ctx, size, "#ffffff", 90, 12000);
+    for (let i = 0; i < size; i += 32) { ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(0, i, size, 16); }
+  });
+  grassMap.repeat.set(1, 1);
+  let terrain; let trees;
   const buildScene = () => {
     if (trackGroup) scene.remove(trackGroup);
+    if (terrain) scene.remove(terrain);
+    if (trees) scene.remove(trees);
     points = trackPoints(track, exaggerate);
     trackGroup = buildTrack(points, track.corners);
     scene.add(trackGroup);
     locate = makeLocator(points);
     cumulative = [0];
     for (let i = 1; i < points.length; i += 1) cumulative.push(cumulative[i - 1] + points[i].distanceTo(points[i - 1]));
-    const minY = Math.min(...points.map((p) => p.y));
-    ground.position.y = minY - 0.6;
+    terrain = buildTerrain(points, grassMap);
+    scene.add(terrain.mesh);
+    trees = buildTrees(points, terrain.heightAt, mobile ? 350 : 900);
+    scene.add(trees);
   };
   buildScene();
 
@@ -335,6 +490,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const { OrbitControls } = THREE;
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI / 2 - 0.08;
+  controls.minDistance = 6;
   controls.enabled = false;
   const center = new THREE.Vector3();
   points.forEach((p) => center.add(p));
@@ -433,7 +590,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       if (!pos) continue;
       const idx = locate(pos[0], pos[1]);
       const y = points[idx].y;
-      car.group.position.set(pos[0], y + 0.02, pos[1]);
+      car.group.position.set(pos[0], y + 0.08, pos[1]);
       if (ahead) {
         const target = Math.atan2(ahead[0] - pos[0], ahead[1] - pos[1]);
         let diff = target - car.heading;
@@ -555,6 +712,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
     const car = cars.find((c) => c.code === followCode);
     if (!car) { dash.innerHTML = ""; return; }
+    const place = rows.findIndex((r) => r.code === car.code) + 1;
     const tele = car.tele;
     const speedKmh = Math.round(tele ? tele.speed : car.speed);
     const rpm = tele?.rpm ?? 0;
@@ -564,10 +722,10 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       <div class="dash-name"><i style="background:${driverColor(car.code)}"></i>${esc(race.drivers[car.code]?.name || car.code)}</div>
       ${tele ? `<div class="revs">${Array.from({ length: lights }, (_, i) => `<span class="${i < lit ? (i < 5 ? "g" : i < 10 ? "r" : "b") : ""}"></span>`).join("")}</div>` : ""}
       <div class="dash-main"><div><div class="big">${speedKmh}</div><div class="unit">KM/H</div></div>
-      <div><div class="big">${tele ? Math.round(tele.gear) || "N" : "–"}</div><div class="unit">GEAR</div></div>
+      ${tele ? `<div><div class="big">${Math.round(tele.gear) || "N"}</div><div class="unit">GEAR</div></div>` : `<div><div class="big">P${place}</div><div class="unit">POSITION</div></div>`}
       ${tele ? `<div class="pedals"><div class="bar"><span class="thr" style="height:${Math.round(tele.throttle)}%"></span></div><div class="bar"><span class="brk" style="height:${tele.brake > 0 ? 100 : 0}%"></span></div></div>
       <div class="drs ${tele.drs >= 10 ? "on" : ""}">DRS</div>` : ""}</div>
-      ${tele ? `<div class="unit">${Math.round(rpm)} RPM</div>` : '<div class="unit">Speed from GPS positions (no pedal data in races)</div>'}`;
+      ${tele ? `<div class="unit">${Math.round(rpm)} RPM</div>` : '<div class="unit">Gear, revs and pedals are only published for qualifying laps</div>'}`;
   };
 
   // ------------------------------------------------------------ controls
@@ -667,6 +825,14 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       scrub.value = t;
     }
     updateCamera(dt);
+    // Cars far from the camera are drawn larger so they stay visible on the whole-track views.
+    for (const car of cars) {
+      const s = Math.min(10, Math.max(1, car.group.position.distanceTo(camera.position) / 90));
+      car.model.scale.setScalar(s);
+      car.label.position.y = 2.4 * s;
+      const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((55 * Math.PI) / 360);
+      car.label.scale.set(0.075 * k, 0.028 * k, 1);
+    }
     if (now - lastHud > 200) { drawHud(); lastHud = now; }
     renderer.render(scene, camera);
     frame = requestAnimationFrame(tick);
