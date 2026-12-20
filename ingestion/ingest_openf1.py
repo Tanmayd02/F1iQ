@@ -67,7 +67,10 @@ def get_json(url: str, params: dict | None = None, retries: int = 6) -> list | d
             print(f"    request error ({exc}); retrying")
             time.sleep(2 ** attempt)
             continue
-        if response.status_code == 404:
+        if response.status_code in (404, 422):
+            # 404: nothing found. 422: the request was refused (e.g. too much data).
+            if response.status_code == 422:
+                print(f"    OpenF1 refused {url} {params}: {response.text[:200]}")
             return []
         if response.status_code == 429 or response.status_code >= 500:
             time.sleep(float(response.headers.get("Retry-After", 2 ** attempt * 2)))
@@ -214,16 +217,22 @@ def race_positions(session: dict, drivers: pd.DataFrame) -> pd.DataFrame:
     t0 = pd.Timestamp(session["date_start"]).tz_convert("UTC")
 
     def download(number) -> pd.DataFrame:
-        location = openf1(
-            "location",
-            session_key=session["session_key"],
-            driver_number=int(number),
-            **{
-                "date>": (t0 - pd.Timedelta(minutes=5)).isoformat(),
-                "date<": (t0 + pd.Timedelta(hours=4)).isoformat(),
-            },
-        )
-        return location[["driver_number", "date", "x", "y"]] if not location.empty else location
+        # Ask for one hour at a time: OpenF1 refuses (422) very large responses, e.g.
+        # for races with long red-flag delays.
+        chunks = []
+        start = t0 - pd.Timedelta(minutes=5)
+        while start < t0 + pd.Timedelta(hours=4):
+            end = start + pd.Timedelta(hours=1)
+            chunk = openf1(
+                "location",
+                session_key=session["session_key"],
+                driver_number=int(number),
+                **{"date>": start.isoformat(), "date<": end.isoformat()},
+            )
+            if not chunk.empty:
+                chunks.append(chunk[["driver_number", "date", "x", "y"]])
+            start = end
+        return pd.concat(chunks, ignore_index=True) if chunks else pd.DataFrame()
 
     with ThreadPoolExecutor(PARALLEL_DOWNLOADS) as pool:
         frames = [frame for frame in pool.map(download, drivers["driver_number"].unique()) if not frame.empty]
