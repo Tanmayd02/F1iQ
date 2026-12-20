@@ -2,7 +2,7 @@ import { load, esc, teamBar, num, lapTime, raceTime, signed, tyreBadge, TYRE_COL
 import { lineChart, barChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
 import { renderReplay } from "./replay.js";
-import { renderQualiCompare } from "./quali.js";
+import { trackHero } from "../tracks.js";
 import { renderStrategy } from "./strategy.js";
 
 const TABS = [
@@ -14,7 +14,7 @@ const TABS = [
   ["sectors", "Sectors & speed"],
   ["weather", "Weather"],
   ["replay", "Race replay"],
-  ["quali", "Quali compare"],
+  ["compare", "Compare drivers ↗"],
   ["strategy", "Strategy sim"],
 ];
 
@@ -33,14 +33,14 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
   const hasLaps = Boolean(race.sessions.race || race.sessions.sprint);
   const available = {
     laps: hasLaps, positions: hasLaps, gaps: hasLaps, tyres: hasLaps, sectors: Object.keys(race.sessions).length > 0,
-    weather: Boolean(race.sessions.race?.weather), replay: race.has_replay, quali: race.has_quali_telemetry,
+    weather: Boolean(race.sessions.race?.weather), replay: race.has_replay, compare: race.has_quali_telemetry,
     strategy: Boolean(race.strategy?.compounds && Object.keys(race.strategy.compounds).length),
   };
 
   app.innerHTML = `
-    <div class="controls" style="justify-content:space-between">
+    ${trackHero(race, `<div class="hero-row">
       <div>
-        <div class="muted">Round ${round} · ${esc(race.date || "")} · ${esc(race.location)}, ${esc(race.country)} ${race.sprint_weekend ? '<span class="badge sprint">Sprint weekend</span>' : ""}</div>
+        <div class="eyebrow">Round ${round} · ${esc(race.date || "")} · ${esc(race.location)}, ${esc(race.country)} ${race.sprint_weekend ? '<span class="badge sprint">Sprint weekend</span>' : ""}</div>
         <h1>${esc(race.name)}</h1>
       </div>
       <div class="controls">
@@ -48,14 +48,15 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
         <select id="race-jump">${done.map((r) => `<option value="${r.round}" ${r.round === round ? "selected" : ""}>R${r.round} ${esc(r.name)}</option>`).join("")}</select>
         ${next ? `<a class="btn" href="#/race/${season}/${next.round}/${tab}">${esc(next.name.replace(" Grand Prix", ""))} →</a>` : ""}
       </div>
-    </div>
-    <nav class="tabs">${TABS.map(([key, label]) => `<a href="#/race/${season}/${round}/${key}" class="${key === tab ? "active" : ""} ${key !== "results" && !available[key] ? "disabled" : ""}">${label}</a>`).join("")}</nav>
+    </div>`)}
+    <nav class="tabs">${TABS.map(([key, label]) => `<a href="${key === "compare" ? `#/compare/${season}/${round}` : `#/race/${season}/${round}/${key}`}" class="${key === tab ? "active" : ""} ${key !== "results" && !available[key] ? "disabled" : ""}">${label}</a>`).join("")}</nav>
     <div id="tab"></div>`;
   app.querySelector("#race-jump").addEventListener("change", (event) => {
     location.hash = `#/race/${season}/${event.target.value}/${tab}`;
   });
 
   const target = app.querySelector("#tab");
+  if (tab === "quali") { location.replace(`#/compare/${season}/${round}`); return; }
   const ctx = { season, round, race, target, isCurrent };
   if (tab !== "results" && !available[tab]) {
     target.innerHTML = '<div class="empty">This data is not available for this race.</div>';
@@ -70,7 +71,6 @@ export async function renderRace(app, { season, round, tab, index, isCurrent }) 
     sectors: renderSectors,
     weather: renderWeather,
     replay: renderReplay,
-    quali: renderQualiCompare,
     strategy: renderStrategy,
   };
   await (views[tab] || renderResults)(ctx);

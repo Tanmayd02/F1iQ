@@ -1,5 +1,6 @@
 import { load, esc } from "../data.js";
 import { cleanup, onResize } from "../lifecycle.js";
+import { canRecord, startRecording } from "../video.js";
 
 const SPEEDS = [1, 2, 5, 10, 20, 50];
 
@@ -122,10 +123,12 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
           <span id="lap" style="font-weight:700"></span>
           <span id="flag" class="flag-banner GREEN">GREEN</span>
           <span id="clock" class="muted"></span>
+          <button class="btn" id="record" ${canRecord(document.createElement("canvas")) ? "" : "disabled title=\"Your browser can't record video\""}>● Record video</button>
+          <span id="rec-status" class="muted"></span>
         </div>
         <canvas id="canvas"></canvas>
         <input type="range" class="scrubber" id="scrub" min="${replay.start}" max="${replay.end}" step="1" value="${t}">
-        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Click up to two drivers in the order on the right to follow them and see the gap between them.</p>
+        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Click any number of drivers in the order on the right to follow them and see the gaps between them. Record video saves what plays on the map (press it again to stop).</p>
       </div>
       <div class="panel"><h2>Order</h2><div id="duel" class="muted" style="margin-bottom:8px"></div><div class="leaderboard" id="board"></div></div>
     </div>`;
@@ -135,7 +138,9 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
   let project;
   const resize = () => {
     view = setupCanvas(canvas, Math.min(620, Math.max(360, canvas.parentElement.clientWidth * 0.62)));
-    project = makeProjection(trackX, trackY, replay.rotation || 0, view.width, view.height);
+    const tower = towerWidth();
+    const p = makeProjection(trackX, trackY, replay.rotation || 0, view.width - tower, view.height - 40);
+    project = (x, y) => { const [px, py] = p(x, y); return [px + tower, py + 40]; };
     draw();
   };
 
@@ -188,10 +193,16 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
     return rows;
   };
 
+  const towerWidth = () => (view && view.width > 640 ? 170 : 0);
+
   function draw() {
     if (!view) return;
     const { context: ctx, width, height } = view;
-    ctx.clearRect(0, 0, width, height);
+    const background = ctx.createLinearGradient(0, 0, width, height);
+    background.addColorStop(0, "#15151e");
+    background.addColorStop(1, "#0b0b10");
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     ctx.beginPath();
@@ -200,10 +211,10 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.closePath();
-    ctx.strokeStyle = "#2a3042";
+    ctx.strokeStyle = "#2b2b36";
     ctx.lineWidth = 12;
     ctx.stroke();
-    ctx.strokeStyle = "#3a4258";
+    ctx.strokeStyle = "#44445a";
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -241,8 +252,10 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
 
     const leader = rows[0];
     const lap = Math.min(totalLaps, (leader?.laps || 0) + 1);
-    target.querySelector("#lap").textContent = t < raceStart ? "Formation" : `Lap ${lap} / ${totalLaps}`;
+    const lapText = t < raceStart ? "Formation" : `Lap ${lap} / ${totalLaps}`;
+    target.querySelector("#lap").textContent = lapText;
     const status = trackStatusAt(replay.events, t);
+    drawOverlay(ctx, width, rows, lapText, status);
     const flag = target.querySelector("#flag");
     flag.textContent = { GREEN: "GREEN", SC: "SAFETY CAR", VSC: "VIRTUAL SC", RED: "RED FLAG" }[status];
     flag.className = `flag-banner ${status}`;
@@ -259,14 +272,48 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
         <b>${i + 1}</b><span class="team-bar" style="background:${color(r.code)};margin:0"></span><b>${esc(r.code)}</b>
         <span class="gap">${esc(r.gapText)}</span><span></span></div>`).join("");
 
-    const picked = rows.filter((r) => selected.has(r.code));
+    const picked = rows.filter((r) => selected.has(r.code) && !r.out);
     const duel = target.querySelector("#duel");
-    if (picked.length === 2 && !picked.some((r) => r.out)) {
-      const [a, b] = picked;
-      duel.innerHTML = `<b style="color:${color(a.code)}">${a.code}</b> leads <b style="color:${color(b.code)}">${b.code}</b> by ${Math.abs(b.gapSeconds - a.gapSeconds).toFixed(1)} s`;
+    if (picked.length >= 2) {
+      const [first, ...others] = picked;
+      duel.innerHTML = `<b style="color:${color(first.code)}">${first.code}</b> ahead of ${others.map((b) => `<b style="color:${color(b.code)}">${b.code}</b> by ${(b.gapSeconds - first.gapSeconds).toFixed(1)} s`).join(", ")}`;
     } else {
-      duel.textContent = picked.length ? "Pick a second driver to compare" : "Click drivers to follow them";
+      duel.textContent = picked.length ? "Pick more drivers to compare" : "Click drivers to follow them";
     }
+  }
+
+  function drawOverlay(ctx, width, rows, lapText, status) {
+    ctx.fillStyle = "#e10600"; ctx.fillRect(14, 12, 5, 30);
+    ctx.fillStyle = "#fff"; ctx.font = "700 15px 'Titillium Web', system-ui";
+    ctx.fillText(`${race.name.toUpperCase()} ${season}`, 26, 25);
+    ctx.font = "600 12px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.65)";
+    ctx.fillText(lapText.toUpperCase(), 26, 41);
+    if (status !== "GREEN") {
+      const label = { SC: "SAFETY CAR", VSC: "VIRTUAL SAFETY CAR", RED: "RED FLAG" }[status];
+      ctx.font = "700 13px 'Titillium Web', system-ui";
+      const w = ctx.measureText(label).width + 20;
+      ctx.fillStyle = status === "RED" ? "#e10600" : "#ffd23f";
+      ctx.fillRect(width - w - 14, 12, w, 24);
+      ctx.fillStyle = status === "RED" ? "#fff" : "#111";
+      ctx.fillText(label, width - w - 4, 29);
+    }
+    const tw = towerWidth();
+    if (!tw) return;
+    const shown = rows.slice(0, Math.min(rows.length, Math.floor((view.height - 70) / 20)));
+    ctx.fillStyle = "rgba(10,10,16,.85)";
+    ctx.fillRect(14, 54, tw - 24, 8 + shown.length * 20);
+    shown.forEach((r, i) => {
+      const y = 58 + i * 20;
+      if (selected.has(r.code)) { ctx.fillStyle = "rgba(255,255,255,.1)"; ctx.fillRect(14, y, tw - 24, 20); }
+      ctx.globalAlpha = r.out ? 0.4 : 1;
+      ctx.font = "700 12px 'Titillium Web', system-ui"; ctx.fillStyle = "#fff";
+      ctx.fillText(String(i + 1), 20, y + 14);
+      ctx.fillStyle = color(r.code); ctx.fillRect(40, y + 4, 3, 12);
+      ctx.fillStyle = "#fff"; ctx.fillText(r.code, 48, y + 14);
+      ctx.textAlign = "right"; ctx.font = "600 11px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.7)";
+      ctx.fillText(r.gapText === "Leader" ? "LEADER" : r.gapText, tw - 16, y + 14);
+      ctx.textAlign = "left"; ctx.globalAlpha = 1;
+    });
   }
 
   target.querySelector("#board").addEventListener("pointerdown", (event) => {
@@ -274,10 +321,7 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
     if (!row) return;
     const code = row.dataset.code;
     if (selected.has(code)) selected.delete(code);
-    else {
-      if (selected.size >= 2) selected.delete([...selected][0]);
-      selected.add(code);
-    }
+    else selected.add(code);
     lastBoard = 0;
     draw();
   });
@@ -291,6 +335,22 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
   target.querySelector("#speed").addEventListener("change", (e) => { speed = Number(e.target.value); });
   target.querySelector("#to-start").addEventListener("click", () => { t = raceStart - 5; draw(); });
   target.querySelector("#scrub").addEventListener("input", (e) => { t = Number(e.target.value); draw(); });
+  let stopRecording = null;
+  const recordButton = target.querySelector("#record");
+  const finishRecording = async () => {
+    if (!stopRecording) return;
+    const stop = stopRecording; stopRecording = null;
+    recordButton.textContent = "● Record video";
+    await stop();
+    target.querySelector("#rec-status").textContent = "Video saved to your downloads.";
+  };
+  recordButton.addEventListener("click", () => {
+    if (stopRecording) { setPlaying(false); finishRecording(); return; }
+    stopRecording = startRecording(canvas, `f1iq-${season}-r${round}-replay`);
+    recordButton.textContent = "■ Stop recording";
+    target.querySelector("#rec-status").textContent = "Recording…";
+    setPlaying(true);
+  });
 
   let frame;
   let previous = performance.now();
@@ -299,13 +359,13 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
     previous = now;
     if (playing) {
       t += dt * speed;
-      if (t >= replay.end) { t = replay.end; setPlaying(false); }
+      if (t >= replay.end) { t = replay.end; setPlaying(false); finishRecording(); }
       draw();
     }
     frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);
-  cleanup.push(() => cancelAnimationFrame(frame));
+  cleanup.push(() => { cancelAnimationFrame(frame); if (stopRecording) stopRecording(); });
   onResize(resize);
   resize();
 }

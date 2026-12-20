@@ -1,6 +1,7 @@
 import { load, esc, teamBar, num } from "../data.js";
 import { lineChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
+import { trackSvg } from "../tracks.js";
 
 export async function renderSeason(app, { season, isCurrent }) {
   const data = await load(`${season}/season.json`);
@@ -12,8 +13,20 @@ export async function renderSeason(app, { season, isCurrent }) {
   const drivers = data.drivers;
 
   app.innerHTML = `
-    <h1>${season} season</h1>
-    <p class="sub">${done.length} of ${data.calendar.length} rounds complete${next ? ` · next: ${esc(next.name)} (${esc(next.date)})` : " · season complete"}</p>
+    <div class="hero season-hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+      <div class="hero-content hero-row">
+        <div>
+          <div class="eyebrow">Formula 1 · ${season}</div>
+          <h1>${season} season</h1>
+          <p class="sub" style="margin:0">${done.length} of ${data.calendar.length} rounds complete${next ? ` · next: ${esc(next.name)} (${esc(next.date)})` : " · season complete"}</p>
+        </div>
+        <div class="controls">
+          <a class="btn primary" href="#/compare/${season}/${done[done.length - 1]?.round || 1}">Compare drivers on track →</a>
+          <a class="btn" href="#/race/${season}/${done[done.length - 1]?.round || 1}/replay">Watch race replay</a>
+        </div>
+      </div>
+    </div>
+    <div style="height:16px"></div>
     <div class="grid cols-4">
       <div class="stat"><div class="label">${next ? "Leader" : "Champion"}</div><div class="value">${esc(leader?.full_name || "–")}</div><div class="detail">${num(leader?.total_points)} pts · ${leader?.wins ?? 0} wins</div></div>
       <div class="stat"><div class="label">${next ? "Leading team" : "Constructors' champion"}</div><div class="value">${esc(team?.team_name || "–")}</div><div class="detail">${num(team?.total_points)} pts</div></div>
@@ -64,6 +77,7 @@ export async function renderSeason(app, { season, isCurrent }) {
 
   app.querySelector("#calendar").innerHTML = data.calendar.map((r) => `
     <a class="race-card ${r.has_results ? "" : "future"}" href="${r.has_results ? `#/race/${season}/${r.round}` : "javascript:void(0)"}">
+      ${r.track ? trackSvg(r.track, { width: 120, height: 70, stroke: r.has_results ? "#e10600" : "#666", className: "card-track" }) : ""}
       <div class="round">Round ${r.round} ${r.sprint ? '<span class="badge sprint">Sprint</span>' : ""}</div>
       <div class="name">${esc(r.name)}</div>
       <div class="meta"><span>${esc(r.date || "")}</span><span>${r.winner ? `🏆 ${esc(r.winner)}` : ""}</span></div>
