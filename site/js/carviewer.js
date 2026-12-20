@@ -1,6 +1,6 @@
 // A rotating 3D car in a team's colours (drag to spin it).
 import * as THREE from "../vendor/three.min.js";
-import { buildCar } from "./views/view3d.js";
+import { buildCar } from "./scene3d/car.js";
 import { cleanup } from "./lifecycle.js";
 
 export function mountCar(container, scheme) {
