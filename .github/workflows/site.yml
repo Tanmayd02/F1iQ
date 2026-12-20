@@ -1,0 +1,96 @@
+name: Update data and publish site
+
+on:
+  schedule:
+    # Every day at 05:30 UTC. Only new sessions are downloaded, so quiet days are quick.
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Download every session again"
+        type: boolean
+        default: false
+  push:
+    branches: [master]
+    paths:
+      - "site/**"
+      - "site_builder/**"
+      - "transformations/**"
+      - ".github/workflows/site.yml"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # Raw downloads (Bronze) and the FastF1 cache are not committed; keep them between runs.
+      - name: Restore downloaded data
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/bronze
+            cache
+          key: f1-data-${{ github.run_id }}
+          restore-keys: f1-data-
+
+      - name: Run pipeline and export site data
+        run: |
+          SEASONS="--season 2025 --season 2026 --season $(date -u +%Y)"
+          FORCE=""
+          if [ "${{ inputs.force }}" = "true" ]; then FORCE="--force"; fi
+          python pipeline.py $SEASONS $FORCE --export-site
+
+      - name: Save downloaded data
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/bronze
+            cache
+          key: f1-data-${{ github.run_id }}
+
+      - name: Commit updated Gold tables
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/gold
+          if git diff --cached --quiet; then
+            echo "Gold tables unchanged"
+          else
+            git commit -m "Update F1 data"
+            git pull --rebase
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

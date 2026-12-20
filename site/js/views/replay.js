@@ -1,0 +1,311 @@
+import { load, esc } from "../data.js";
+import { cleanup, onResize } from "../lifecycle.js";
+
+const SPEEDS = [1, 2, 5, 10, 20, 50];
+
+/** Rotate and fit track coordinates into a canvas. */
+export function makeProjection(xs, ys, rotationDeg, width, height, padding = 30) {
+  const angle = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const rotate = (x, y) => [x * cos - y * sin, x * sin + y * cos];
+  let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+  for (let i = 0; i < xs.length; i += 1) {
+    const [rx, ry] = rotate(xs[i], ys[i]);
+    minX = Math.min(minX, rx); maxX = Math.max(maxX, rx); minY = Math.min(minY, ry); maxY = Math.max(maxY, ry);
+  }
+  const scale = Math.min((width - 2 * padding) / (maxX - minX || 1), (height - 2 * padding) / (maxY - minY || 1));
+  const offsetX = (width - (maxX - minX) * scale) / 2;
+  const offsetY = (height - (maxY - minY) * scale) / 2;
+  return (x, y) => {
+    const [rx, ry] = rotate(x, y);
+    // Screen y grows downwards, track y grows upwards.
+    return [offsetX + (rx - minX) * scale, height - (offsetY + (ry - minY) * scale)];
+  };
+}
+
+export function setupCanvas(canvas, height) {
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.parentElement.clientWidth;
+  canvas.style.height = `${height}px`;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  const context = canvas.getContext("2d");
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { context, width, height };
+}
+
+function carPosition(car, t, step) {
+  const index = (t - car.t0) / step;
+  if (index < 0 || index > car.x.length - 1) return null;
+  const i = Math.floor(index);
+  const f = index - i;
+  const j = Math.min(i + 1, car.x.length - 1);
+  return [car.x[i] + (car.x[j] - car.x[i]) * f, car.y[i] + (car.y[j] - car.y[i]) * f];
+}
+
+function nearestIndex(trackX, trackY, x, y) {
+  let best = 0; let bestDistance = Infinity;
+  for (let i = 0; i < trackX.length; i += 1) {
+    const dx = trackX[i] - x; const dy = trackY[i] - y;
+    const d = dx * dx + dy * dy;
+    if (d < bestDistance) { bestDistance = d; best = i; }
+  }
+  return best;
+}
+
+function trackStatusAt(events, t) {
+  let status = "GREEN";
+  for (const e of events) {
+    if (e.t > t) break;
+    const text = (e.message || "").toUpperCase();
+    if (text.includes("VSC DEPLOYED") || text.includes("VIRTUAL SAFETY CAR DEPLOYED")) status = "VSC";
+    else if (text.includes("SAFETY CAR DEPLOYED")) status = "SC";
+    else if (e.flag === "RED") status = "RED";
+    else if (text.includes("VSC ENDING") || text.includes("IN THIS LAP") || (e.flag === "GREEN" && e.category === "Flag") || text === "TRACK CLEAR") {
+      if (status !== "RED" || e.flag === "GREEN") status = "GREEN";
+    }
+  }
+  return status;
+}
+
+export async function renderReplay({ season, round, race, target, isCurrent }) {
+  target.innerHTML = '<div class="loading">Loading car positions…</div>';
+  const replay = await load(`${season}/${String(round).padStart(2, "0")}/replay.json`);
+  if (!isCurrent()) return;
+  const totalLaps = race.strategy?.laps || Math.max(...Object.values(replay.lap_ends).map((l) => l.length));
+  const codes = Object.keys(replay.cars);
+  const grid = Object.fromEntries((race.results.race || []).map((r) => [r.driver_code, r.grid_position || 99]));
+  const color = (code) => race.drivers[code]?.color || "#888";
+
+  // Track outline: MultiViewer map, or the path of the race winner's car.
+  let trackX = replay.track.x;
+  let trackY = replay.track.y;
+  if (!trackX?.length) {
+    const winner = replay.cars[(race.results.race || [])[0]?.driver_code] || replay.cars[codes[0]];
+    const n = Math.min(winner.x.length, 400);
+    trackX = winner.x.slice(-n);
+    trackY = winner.y.slice(-n);
+  }
+
+  // Where is the finish line on the outline, and which way do cars go round it?
+  const leaderCode = (race.results.race || [])[0]?.driver_code || codes[0];
+  const leaderEnds = replay.lap_ends[leaderCode] || [];
+  let startIndex = 0;
+  let direction = 1;
+  const firstEnd = leaderEnds.find((t) => t != null);
+  if (firstEnd != null) {
+    const p0 = carPosition(replay.cars[leaderCode], firstEnd, replay.step);
+    const p1 = carPosition(replay.cars[leaderCode], firstEnd + 4, replay.step);
+    if (p0 && p1) {
+      startIndex = nearestIndex(trackX, trackY, p0[0], p0[1]);
+      const nextIndex = nearestIndex(trackX, trackY, p1[0], p1[1]);
+      const forward = (nextIndex - startIndex + trackX.length) % trackX.length;
+      direction = forward < trackX.length / 2 ? 1 : -1;
+    }
+  }
+
+  const raceStart = replay.race_start ?? replay.start;
+  let t = raceStart - 20;
+  let playing = false;
+  let speed = 5;
+  let lastBoard = 0;
+  const selected = new Set((race.results.race || []).slice(0, 2).map((r) => r.driver_code));
+
+  target.innerHTML = `
+    <div class="replay">
+      <div class="panel">
+        <div class="controls">
+          <button class="btn primary" id="play">▶ Play</button>
+          <label>Speed <select id="speed">${SPEEDS.map((s) => `<option value="${s}" ${s === speed ? "selected" : ""}>${s}×</option>`).join("")}</select></label>
+          <button class="btn" id="to-start">Lights out</button>
+          <span id="lap" style="font-weight:700"></span>
+          <span id="flag" class="flag-banner GREEN">GREEN</span>
+          <span id="clock" class="muted"></span>
+        </div>
+        <canvas id="canvas"></canvas>
+        <input type="range" class="scrubber" id="scrub" min="${replay.start}" max="${replay.end}" step="1" value="${t}">
+        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Click up to two drivers in the order on the right to follow them and see the gap between them.</p>
+      </div>
+      <div class="panel"><h2>Order</h2><div id="duel" class="muted" style="margin-bottom:8px"></div><div class="leaderboard" id="board"></div></div>
+    </div>`;
+
+  const canvas = target.querySelector("#canvas");
+  let view;
+  let project;
+  const resize = () => {
+    view = setupCanvas(canvas, Math.min(620, Math.max(360, canvas.parentElement.clientWidth * 0.62)));
+    project = makeProjection(trackX, trackY, replay.rotation || 0, view.width, view.height);
+    draw();
+  };
+
+  const lapsCompleted = (code, time) => {
+    const ends = replay.lap_ends[code] || [];
+    let count = 0;
+    let last = null;
+    for (const end of ends) {
+      if (end != null && end <= time) { count += 1; last = end; }
+    }
+    return [count, last];
+  };
+
+  const lastLapTime = (code, laps) => {
+    const ends = (replay.lap_ends[code] || []).filter((e) => e != null);
+    if (laps >= 2) return ends[laps - 1] - ends[laps - 2];
+    return 90;
+  };
+
+  const standings = () => {
+    const redFlag = trackStatusAt(replay.events, t) === "RED";
+    const rows = codes.map((code) => {
+      const car = replay.cars[code];
+      const pos = carPosition(car, t, replay.step);
+      const [laps, lastEnd] = lapsCompleted(code, t);
+      const lastSample = car.t0 + (car.x.length - 1) * replay.step;
+      const finished = laps >= totalLaps;
+      // A car that has stopped completing laps (retired, or never started) is out.
+      const stoppedLapping = !redFlag && t > raceStart + 120 && (lastEnd == null ? laps === 0 : t - lastEnd > 3 * lastLapTime(code, laps) + 60);
+      const out = !pos || (t > lastSample - 1 && !finished) || (!finished && stoppedLapping);
+      let fraction = 0;
+      if (pos) {
+        const index = nearestIndex(trackX, trackY, pos[0], pos[1]);
+        fraction = (((index - startIndex) * direction + trackX.length) % trackX.length) / trackX.length;
+        if (lastEnd != null && t - lastEnd < 6 && fraction > 0.75) fraction = 0;
+        if (lastEnd == null && t < raceStart + 10) fraction = 0;
+      }
+      const progress = finished ? totalLaps + 1 - (lastEnd || 0) / 1e6 : laps + fraction;
+      return { code, pos, laps, progress, out, finished };
+    });
+    if (t < raceStart) rows.sort((a, b) => (grid[a.code] || 99) - (grid[b.code] || 99));
+    else rows.sort((a, b) => (a.out - b.out) || (b.progress - a.progress));
+    const leader = rows[0];
+    const leaderLap = leader ? lastLapTime(leader.code, leader.laps) : 90;
+    rows.forEach((r) => {
+      const diff = leader.progress - r.progress;
+      r.gapText = t < raceStart ? "" : r === leader ? "Leader" : r.out ? "OUT" : r.finished ? "Fin" : diff >= 1 ? `+${Math.floor(diff)}L` : `+${(diff * leaderLap).toFixed(1)}`;
+      r.gapSeconds = diff * leaderLap;
+    });
+    return rows;
+  };
+
+  function draw() {
+    if (!view) return;
+    const { context: ctx, width, height } = view;
+    ctx.clearRect(0, 0, width, height);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    trackX.forEach((x, i) => {
+      const [px, py] = project(x, trackY[i]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = "#2a3042";
+    ctx.lineWidth = 12;
+    ctx.stroke();
+    ctx.strokeStyle = "#3a4258";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Finish line
+    const [fx, fy] = project(trackX[startIndex], trackY[startIndex]);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(fx - 3, fy - 3, 6, 6);
+
+    ctx.font = "10px system-ui";
+    ctx.fillStyle = "#59617a";
+    for (const corner of replay.corners) {
+      const [cx, cy] = project(corner.x, corner.y);
+      ctx.fillText(corner.n, cx + 8, cy - 8);
+    }
+
+    const rows = standings();
+    // Draw back-markers first so the leaders end up on top.
+    for (const row of [...rows].reverse()) {
+      if (!row.pos || row.out) continue;
+      const [px, py] = project(row.pos[0], row.pos[1]);
+      const isSelected = selected.has(row.code);
+      ctx.beginPath();
+      ctx.arc(px, py, isSelected ? 8 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = color(row.code);
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.5 : 1;
+      ctx.strokeStyle = isSelected ? "#fff" : "#0d0f14";
+      ctx.stroke();
+      if (isSelected || selected.size === 0) {
+        ctx.font = "bold 11px system-ui";
+        ctx.fillStyle = "#fff";
+        ctx.fillText(row.code, px + 10, py + 4);
+      }
+    }
+
+    const leader = rows[0];
+    const lap = Math.min(totalLaps, (leader?.laps || 0) + 1);
+    target.querySelector("#lap").textContent = t < raceStart ? "Formation" : `Lap ${lap} / ${totalLaps}`;
+    const status = trackStatusAt(replay.events, t);
+    const flag = target.querySelector("#flag");
+    flag.textContent = { GREEN: "GREEN", SC: "SAFETY CAR", VSC: "VIRTUAL SC", RED: "RED FLAG" }[status];
+    flag.className = `flag-banner ${status}`;
+    const elapsed = Math.max(0, t - raceStart);
+    target.querySelector("#clock").textContent = `${Math.floor(elapsed / 3600)}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(Math.floor(elapsed % 60)).padStart(2, "0")}`;
+    target.querySelector("#scrub").value = t;
+
+    const nowMs = performance.now();
+    if (playing && nowMs - lastBoard < 400) return;
+    lastBoard = nowMs;
+    const board = target.querySelector("#board");
+    board.innerHTML = rows.map((r, i) => `
+      <div class="row ${r.out ? "out" : ""} ${selected.has(r.code) ? "sel" : ""}" data-code="${r.code}">
+        <b>${i + 1}</b><span class="team-bar" style="background:${color(r.code)};margin:0"></span><b>${esc(r.code)}</b>
+        <span class="gap">${esc(r.gapText)}</span><span></span></div>`).join("");
+
+    const picked = rows.filter((r) => selected.has(r.code));
+    const duel = target.querySelector("#duel");
+    if (picked.length === 2 && !picked.some((r) => r.out)) {
+      const [a, b] = picked;
+      duel.innerHTML = `<b style="color:${color(a.code)}">${a.code}</b> leads <b style="color:${color(b.code)}">${b.code}</b> by ${Math.abs(b.gapSeconds - a.gapSeconds).toFixed(1)} s`;
+    } else {
+      duel.textContent = picked.length ? "Pick a second driver to compare" : "Click drivers to follow them";
+    }
+  }
+
+  target.querySelector("#board").addEventListener("pointerdown", (event) => {
+    const row = event.target.closest(".row");
+    if (!row) return;
+    const code = row.dataset.code;
+    if (selected.has(code)) selected.delete(code);
+    else {
+      if (selected.size >= 2) selected.delete([...selected][0]);
+      selected.add(code);
+    }
+    lastBoard = 0;
+    draw();
+  });
+
+  const playButton = target.querySelector("#play");
+  const setPlaying = (value) => {
+    playing = value;
+    playButton.textContent = playing ? "❚❚ Pause" : "▶ Play";
+  };
+  playButton.addEventListener("click", () => setPlaying(!playing));
+  target.querySelector("#speed").addEventListener("change", (e) => { speed = Number(e.target.value); });
+  target.querySelector("#to-start").addEventListener("click", () => { t = raceStart - 5; draw(); });
+  target.querySelector("#scrub").addEventListener("input", (e) => { t = Number(e.target.value); draw(); });
+
+  let frame;
+  let previous = performance.now();
+  const tick = (now) => {
+    const dt = (now - previous) / 1000;
+    previous = now;
+    if (playing) {
+      t += dt * speed;
+      if (t >= replay.end) { t = replay.end; setPlaying(false); }
+      draw();
+    }
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  cleanup.push(() => cancelAnimationFrame(frame));
+  onResize(resize);
+  resize();
+}
