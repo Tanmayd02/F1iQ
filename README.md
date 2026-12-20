@@ -148,10 +148,10 @@ Then open http://localhost:8000. Pages:
 
 `.github/workflows/site.yml` runs every day and on demand. It downloads any new sessions
 (keeping raw downloads in the Actions cache), rebuilds Silver and Gold, commits updated
-Gold tables, exports the site data and deploys `site/` to GitHub Pages.
+Gold tables, exports the site data and publishes `site/` to the `gh-pages` branch.
 
-One-time setup: in the repository's Settings > Pages, set Source to "GitHub Actions".
-The site is then at https://tanmayd02.github.io/F1iQ/.
+GitHub Pages serves the `gh-pages` branch (Settings > Pages > Deploy from a branch).
+The site is at https://tanmayd02.github.io/F1iQ/.
 
 ## Run The Streamlit App
 
