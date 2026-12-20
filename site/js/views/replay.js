@@ -182,7 +182,7 @@ export async function renderReplay({ season, round, race, target, isCurrent }) {
     const leaderLap = leader ? lastLapTime(leader.code, leader.laps) : 90;
     rows.forEach((r) => {
       const diff = leader.progress - r.progress;
-      r.gapText = r === leader ? "Leader" : r.out ? "OUT" : r.finished ? "Fin" : diff >= 1 ? `+${Math.floor(diff)}L` : `+${(diff * leaderLap).toFixed(1)}`;
+      r.gapText = t < raceStart ? "" : r === leader ? "Leader" : r.out ? "OUT" : r.finished ? "Fin" : diff >= 1 ? `+${Math.floor(diff)}L` : `+${(diff * leaderLap).toFixed(1)}`;
       r.gapSeconds = diff * leaderLap;
     });
     return rows;
