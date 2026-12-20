@@ -8,6 +8,7 @@ import { renderDriversIndex, renderDriver, renderTeamsIndex, renderTeam } from "
 import { renderHistory } from "./views/history.js";
 import { renderH2H } from "./views/h2h.js";
 import { renderWhatIf } from "./views/whatif.js";
+import { renderGames } from "./views/games.js";
 import { runCleanup } from "./lifecycle.js";
 
 const app = document.getElementById("app");
@@ -33,7 +34,11 @@ function renderNav(season, view) {
     ["teams", `#/teams/${season}`, "Teams"],
     ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare"],
     ["history", "#/history", "History"],
+    ["games", "#/games", "Games"],
   ].map(([key, href, label]) => `<a href="${href}" class="${key === view ? "active" : ""}">${label}</a>`).join("");
+  // On phones the menu scrolls sideways: keep the current page in view.
+  const active = nav.querySelector(".active");
+  if (active && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - 24;
 }
 
 function latestRound(season) {
@@ -73,6 +78,8 @@ async function route() {
       await renderWhatIf(app, { season, isCurrent });
     } else if (view === "h2h") {
       await renderH2H(app, { season, pair: args[1] ? args[1].split(",") : [], isCurrent });
+    } else if (view === "games") {
+      await renderGames(app, { args, index, isCurrent });
     } else if (view === "history") {
       await renderHistory(app, { season: asked || null, index, isCurrent });
     } else {
@@ -111,3 +118,8 @@ async function start() {
 }
 
 start();
+
+// Installable app: offline support through a service worker
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
