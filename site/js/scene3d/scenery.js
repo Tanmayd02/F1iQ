@@ -99,18 +99,20 @@ function boardAtlas() {
 
 function crowdTexture() {
   return canvasTex(256, 256, (ctx, size) => {
-    ctx.fillStyle = "#2a2a33"; ctx.fillRect(0, 0, size, size);
-    const colors = ["#e10600", "#ff8000", "#f4f4f4", "#1e5bc6", "#ffd23f", "#00a19c", "#e8c4a0", "#c68e5a", "#6b4226", "#3b3b48"];
+    // Seat rows in a soft blue-grey with a calm, slightly blurred crowd, so it doesn't shimmer
+    ctx.fillStyle = "#5b6478"; ctx.fillRect(0, 0, size, size);
+    const colors = ["#c9574f", "#d58a4a", "#d9d9d9", "#5a7fc0", "#d8bf62", "#4f9d94", "#b8a089", "#7d6a5a", "#8a90a0"];
     for (let y = 0; y < size; y += 8) {
-      ctx.fillStyle = "#55555f"; ctx.fillRect(0, y + 6, size, 2);
+      ctx.fillStyle = "#454d5e"; ctx.fillRect(0, y + 6, size, 2);
       for (let x = 0; x < size; x += 4) {
-        if (Math.random() < 0.12) continue;
+        if (Math.random() < 0.25) continue;
         ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
-        ctx.fillRect(x, y + 2, 3, 4);
-        ctx.fillStyle = Math.random() < 0.5 ? "#e8c4a0" : "#8d5a3b";
-        ctx.fillRect(x + 0.5, y, 2, 2);
+        ctx.fillRect(x, y + 1, 4, 5);
       }
     }
+    ctx.filter = "blur(0.8px)";
+    ctx.drawImage(ctx.canvas, 0, 0);
+    ctx.filter = "none";
   });
 }
 
@@ -141,7 +143,10 @@ function grandstand(length, rows, crowd, mats) {
     post.position.set(depth, top / 2, z);
     g.add(post);
   }
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.3, top, length), mats.concrete);
+  const backGeom = new THREE.BoxGeometry(0.3, top, length);
+  const buv = backGeom.attributes.uv;
+  for (let i = 0; i < buv.count; i += 1) buv.setX(i, buv.getX(i) * (length / 24));
+  const back = new THREE.Mesh(backGeom, mats.back);
   back.position.set(depth + 0.15, top / 2, 0);
   g.add(back);
   return g;
@@ -279,7 +284,17 @@ export function decorate(group, points, corners, { mobile }) {
   // Grandstands on the outside of the biggest corners
   const crowd = crowdTexture();
   const mats = {
-    concrete: new THREE.MeshStandardMaterial({ color: "#b9b9c0", roughness: 0.9 }),
+    concrete: new THREE.MeshStandardMaterial({ color: "#9aa3b5", roughness: 0.9 }),
+    // Back of the stands: steel cladding panels with a coloured band and generic branding
+    back: new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.3, map: canvasTex(256, 128, (ctx, w, h) => {
+      ctx.fillStyle = "#4a5468"; ctx.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 16) { ctx.fillStyle = x % 32 ? "#525d73" : "#444e61"; ctx.fillRect(x, 0, 14, h); }
+      const g = ctx.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, "#3d7bff"); g.addColorStop(0.5, "#8b5cf6"); g.addColorStop(1, "#19c3b3");
+      ctx.fillStyle = g; ctx.fillRect(0, h * 0.18, w, h * 0.22);
+      ctx.fillStyle = "#ffffff"; ctx.font = "bold 22px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("F1IQ", w * 0.25, h * 0.29); ctx.fillText("F1IQ", w * 0.75, h * 0.29);
+    }) }),
     roof: new THREE.MeshStandardMaterial({ color: "#eef0f3", roughness: 0.5, metalness: 0.3 }),
     steel: new THREE.MeshStandardMaterial({ color: "#5d6068", roughness: 0.5, metalness: 0.6 }),
   };
