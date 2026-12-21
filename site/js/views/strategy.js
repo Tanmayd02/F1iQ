@@ -210,7 +210,7 @@ export function renderStrategy({ race, target }) {
 
     const realLaps = race.sessions.race?.laps[driver];
     const series = [
-      { name: "Your strategy", color: "#e10600", xs: mine.laps.map((l) => l.lap), ys: mine.laps.map((l) => l.time), extra: mine.laps.map((l) => `${l.compound[0]} ${l.age}L`) },
+      { name: "Your strategy", color: "#3d7bff", xs: mine.laps.map((l) => l.lap), ys: mine.laps.map((l) => l.time), extra: mine.laps.map((l) => `${l.compound[0]} ${l.age}L`) },
     ];
     if (actualSim) series.push({ name: "Real strategy (model)", color: "#8d95a8", dashed: true, xs: actualSim.laps.map((l) => l.lap), ys: actualSim.laps.map((l) => l.time) });
     if (realLaps) series.push({ name: "Real lap times", color: race.drivers[driver]?.color || "#4fc3f7", xs: realLaps.lap, ys: realLaps.time });

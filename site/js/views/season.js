@@ -13,7 +13,7 @@ export async function renderSeason(app, { season, isCurrent }) {
   const drivers = data.drivers;
 
   app.innerHTML = `
-    <div class="hero season-hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+    <div class="hero season-hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content hero-row">
         <div>
           <div class="eyebrow">Formula 1 · ${season}</div>
@@ -79,7 +79,7 @@ export async function renderSeason(app, { season, isCurrent }) {
 
   app.querySelector("#calendar").innerHTML = data.calendar.map((r) => `
     <a class="race-card ${r.has_results ? "" : "future"}" href="${r.has_results ? `#/race/${season}/${r.round}` : "javascript:void(0)"}">
-      ${r.track ? trackSvg(r.track, { width: 120, height: 70, stroke: r.has_results ? "#e10600" : "#666", className: "card-track" }) : ""}
+      ${r.track ? trackSvg(r.track, { width: 120, height: 70, stroke: r.has_results ? "#5b9bff" : "#55607a", className: "card-track" }) : ""}
       <div class="round">Round ${r.round} ${r.sprint ? '<span class="badge sprint">Sprint</span>' : ""}</div>
       <div class="name">${esc(r.name)}</div>
       <div class="meta"><span>${esc(r.date || "")}</span><span>${r.winner ? `🏆 ${esc(r.winner)}` : ""}</span></div>

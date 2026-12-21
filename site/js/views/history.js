@@ -7,7 +7,7 @@ export async function renderHistory(app, { season, index, isCurrent }) {
   if (season) return renderHistorySeason(app, { season, index, isCurrent, all: data.seasons });
   const decades = [...new Set(data.seasons.map((s) => Math.floor(s.season / 10) * 10))];
   app.innerHTML = `
-    <div class="hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+    <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content"><div class="eyebrow">1950 to today</div><h1>History</h1>
       <p class="sub" style="margin:0">Every championship season: champions, race winners, podiums and final standings. Lap times, telemetry, replays and 3D views exist only for recent seasons, because F1 did not publish that data before.</p></div>
     </div>
@@ -36,7 +36,7 @@ async function renderHistorySeason(app, { season, index, isCurrent, all }) {
   const years = all.map((s) => s.season);
   const i = years.indexOf(season);
   app.innerHTML = `
-    <div class="hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+    <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content hero-row">
         <div><div class="eyebrow">History</div><h1>${season} season</h1>
         <p class="sub" style="margin:0">${data.races.length} races${data.drivers[0] ? ` · ${all[i]?.champion ? "Champion" : "Leader"}: <a href="#/driver/${data.drivers[0].id}">${esc(data.drivers[0].name)}</a>` : ""}</p></div>

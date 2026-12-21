@@ -5,9 +5,10 @@ import { cleanup, onResize } from "../lifecycle.js";
 import { livery } from "../liveries.js";
 import { buildCar } from "../scene3d/car.js";
 import { skyAndLight, decorate } from "../scene3d/scenery.js";
-import { canvasTexture, noise, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
+import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { buildCourse, newState, step, nextCorner } from "./ghostcore.js";
 import { submit, best } from "./scores.js";
+import { addFullscreen, isFullscreen } from "../fullscreen.js";
 
 function racesWithLaps(index) {
   const out = [];
@@ -49,7 +50,7 @@ export async function renderGhost({ target, args, index, isCurrent }) {
       <div class="controls">
         <label>Track <select id="race">${races.map((r) => `<option value="${r.season}/${r.round}" ${r.season === season && r.round === round ? "selected" : ""}>${r.season} ${esc(r.name)}</option>`).join("")}</select></label>
         <label>Ghost <select id="ghost">${order.map((c, i) => `<option value="${c}" ${c === ghostCode ? "selected" : ""}>P${i + 1} ${c} · ${lapTime(quali.laps[c].lap_time)}</option>`).join("")}</select></label>
-        <div class="toggle" id="level"><button data-l="rookie" class="active">Rookie (auto brake)</button><button data-l="pro">Pro (you brake)</button></div>
+        <div class="toggle" id="level"><button data-l="rookie" class="active">Rookie (auto brake and steer)</button><button data-l="pro">Pro (you drive)</button></div>
       </div>
       <div class="stage3d ghost-stage" id="stage">
         <canvas id="gl"></canvas>
@@ -60,13 +61,18 @@ export async function renderGhost({ target, args, index, isCurrent }) {
         <div class="g-corner" id="corner"></div>
         <div class="g-speed"><b id="speed">0</b><span>KM/H</span><div class="g-bar"><i id="speedbar"></i></div></div>
         <div class="g-msg" id="msg"></div>
+        <div class="g-steer">
+          <button class="pedal steer" id="left" aria-label="Steer left">◀</button>
+          <button class="pedal steer" id="right" aria-label="Steer right">▶</button>
+        </div>
         <div class="g-pedals">
           <button class="pedal brake" id="brake">BRAKE</button>
           <button class="pedal throttle" id="throttle">THROTTLE</button>
         </div>
         <div class="g-overlay" id="overlay"></div>
+        <div class="stage-tools ghost-tools"><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button></div>
       </div>
-      <p class="note">You drive the real racing line of ${esc(race.name)}; the ghost is ${esc(race.drivers[ghostCode]?.name || ghostCode)}'s real qualifying lap. Hold <b>↑</b> or <b>W</b> (or the Throttle pedal) to accelerate and <b>↓</b>, <b>S</b> or <b>Space</b> (or the Brake pedal) to brake. The corner box turns red when you must brake. Arrive at a corner too fast and you run wide. Your car has 3% more grip than the real one, so a perfect lap beats the ghost.</p>
+      <p class="note">You drive the real racing line of ${esc(race.name)}; the ghost is ${esc(race.drivers[ghostCode]?.name || ghostCode)}'s real qualifying lap. Hold <b>↑</b> or <b>W</b> (or the Throttle pedal) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or the Brake pedal) to brake, and <b>←</b> <b>→</b> (or the arrow buttons) to steer. In Pro mode the car slides wide in fast corners, so steer against it and stay near the racing line: grip drops away from it, and the grass slows you down. The corner box turns red when you must brake. Arrive at a corner too fast and you run wide. Your car has 3% more grip than the real one, so a perfect lap beats the ghost.</p>
     </div>`;
   target.querySelector("#race").addEventListener("change", (e) => { location.hash = `#/games/ghost/${e.target.value}`; });
   target.querySelector("#ghost").addEventListener("change", (e) => { location.hash = `#/games/ghost/${season}/${round}/${e.target.value}`; });
@@ -74,13 +80,7 @@ export async function renderGhost({ target, args, index, isCurrent }) {
   // ------------------------------------------------------------ scene
   const canvas = target.querySelector("#gl");
   const stage = target.querySelector("#stage");
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
-  renderer.shadowMap.enabled = !mobile;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.85;
+  const renderer = createRenderer(canvas, mobile);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 12000);
   const { sun, sunDirection } = skyAndLight(scene, renderer, { mobile });
@@ -100,10 +100,12 @@ export async function renderGhost({ target, args, index, isCurrent }) {
   const center = new THREE.Vector3();
   points.forEach((q) => center.add(q)); center.divideScalar(points.length);
   points.forEach((q) => { radius = Math.max(radius, q.distanceTo(center)); });
-  scene.fog.near = radius * 1.2; scene.fog.far = radius * 6;
+  scene.fog.near = radius * 1.2; scene.fog.far = Math.max(radius * 6, radius + 3600);
+  scene.add(buildHorizon(center, radius, Math.min(...points.map((q) => q.y))));
 
   const scheme = (code) => livery(race.drivers[code]?.team || "", race.drivers[code]?.color || "#888");
-  const player = buildCar(scheme(ghostCode), "#e10600", { number: race.drivers[ghostCode]?.number, lod: mobile ? "low" : "high" });
+  const player = buildCar(scheme(ghostCode), "#e10600", { number: race.drivers[ghostCode]?.number });
+  player.add(contactShadow());
   // The player drives a car in the ghost's team colours; the ghost is see-through.
   const ghost = buildCar(scheme(ghostCode), "#e8e8e8", { lod: "low" });
   ghost.traverse((m) => {
@@ -115,24 +117,35 @@ export async function renderGhost({ target, args, index, isCurrent }) {
   scene.add(player, ghost);
 
   // Position along the real line by distance
-  const at = (d) => {
+  // offset: metres to the left (+) or right (-) of the racing line
+  const at = (d, offset = 0) => {
     const dd = ((d % course.length) + course.length) % course.length;
-    const x = interp(ghostLap.d, ghostLap.x, dd) / 10;
-    const z = -interp(ghostLap.d, ghostLap.y, dd) / 10;
+    let x = interp(ghostLap.d, ghostLap.x, dd) / 10;
+    let y = interp(ghostLap.d, ghostLap.y, dd) / 10;
+    if (offset) {
+      const x2 = interp(ghostLap.d, ghostLap.x, dd + 3) / 10; const y2 = interp(ghostLap.d, ghostLap.y, dd + 3) / 10;
+      const len = Math.hypot(x2 - x, y2 - y) || 1;
+      x += (-(y2 - y) / len) * offset; y += ((x2 - x) / len) * offset;
+    }
+    const z = -y;
     const i = locate(x, z);
     return new THREE.Vector3(x, points[i].y + 0.08, z);
   };
-  const place = (car, d) => {
-    const pos = at(d);
-    const ahead = at(d + 4);
+  const place = (car, d, offset = 0, slip = 0) => {
+    const pos = at(d, offset);
+    const ahead = at(d + 4, offset);
     car.position.copy(pos);
-    car.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
+    car.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z) + slip;
     car.rotation.x = -Math.atan2(ahead.y - pos.y, Math.hypot(ahead.x - pos.x, ahead.z - pos.z));
     return pos;
   };
 
   // ------------------------------------------------------------ game state
-  const input = { throttle: false, brake: false, assist: true };
+  const input = { throttle: false, brake: false, assist: true, steer: 0 };
+  const steerKeys = { left: false, right: false };
+  const updateSteer = () => { input.steer = (steerKeys.left ? 1 : 0) - (steerKeys.right ? 1 : 0); };
+  const CAMS = ["chase", "onboard", "side", "high"];
+  let camMode = "chase";
   let level = "rookie";
   let state = newState(course);
   let phase = "ready"; // ready, countdown, run, done
@@ -152,7 +165,7 @@ export async function renderGhost({ target, args, index, isCurrent }) {
         <p>Beat ${esc(race.drivers[ghostCode]?.name || ghostCode)}'s ${lapTime(ghostLap.lap_time)}.</p>
         ${b ? `<p class="muted">Your best here: ${esc(b.label)}</p>` : ""}
         <button class="btn primary big" id="startbtn">Start lap</button>
-        <p class="muted small">${mobile ? "Use the pedals at the bottom of the screen." : "↑ / W to accelerate, ↓ / S / Space to brake."}</p>
+        <p class="muted small">${mobile ? "Use the pedals at the bottom of the screen." : "↑ / W to accelerate, ↓ / S / Space to brake, ← → to steer."}</p>
       </div>`;
     els.overlay.classList.add("show");
     els.overlay.querySelector("#startbtn").addEventListener("click", startRun);
@@ -191,21 +204,22 @@ export async function renderGhost({ target, args, index, isCurrent }) {
   }));
 
   // Controls: keyboard and on-screen pedals
-  const keys = { ArrowUp: "throttle", KeyW: "throttle", ArrowDown: "brake", KeyS: "brake", Space: "brake" };
+  const keys = { ArrowUp: "throttle", KeyW: "throttle", ArrowDown: "brake", KeyS: "brake", Space: "brake", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
   const onKey = (down) => (e) => {
     const k = keys[e.code];
     if (!k) return;
     if (document.activeElement?.tagName === "SELECT") return;
     e.preventDefault();
-    input[k] = down;
+    if (k === "left" || k === "right") { steerKeys[k] = down; updateSteer(); } else input[k] = down;
   };
   const kd = onKey(true); const ku = onKey(false);
   window.addEventListener("keydown", kd);
   window.addEventListener("keyup", ku);
-  for (const name of ["throttle", "brake"]) {
+  for (const name of ["throttle", "brake", "left", "right"]) {
     const el = target.querySelector(`#${name}`);
-    const on = (e) => { e.preventDefault(); input[name] = true; el.classList.add("down"); };
-    const off = () => { input[name] = false; el.classList.remove("down"); };
+    const setIt = (v) => { if (name === "left" || name === "right") { steerKeys[name] = v; updateSteer(); } else input[name] = v; };
+    const on = (e) => { e.preventDefault(); setIt(true); el.classList.add("down"); };
+    const off = () => { setIt(false); el.classList.remove("down"); };
     el.addEventListener("pointerdown", on);
     el.addEventListener("pointerup", off);
     el.addEventListener("pointerleave", off);
@@ -215,9 +229,12 @@ export async function renderGhost({ target, args, index, isCurrent }) {
 
   // ------------------------------------------------------------ loop
   const resize = () => {
-    const width = stage.clientWidth;
-    const height = Math.round(Math.max(360, Math.min(window.innerHeight * 0.75, width * 0.62)));
-    stage.style.height = `${height}px`;
+    const full = isFullscreen(stage);
+    const width = full ? window.innerWidth : stage.clientWidth;
+    const height = full ? window.innerHeight
+      : mobile ? Math.round(Math.max(420, Math.min(window.innerHeight * 0.7, width * 1.4)))
+        : Math.round(Math.max(360, Math.min(window.innerHeight * 0.75, width * 0.62)));
+    stage.style.height = full ? "" : `${height}px`;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -244,7 +261,9 @@ export async function renderGhost({ target, args, index, isCurrent }) {
     } else if (phase === "run") {
       const sub = 4;
       for (let i = 0; i < sub; i += 1) {
-        if (step(state, input, course, dt / sub) === "off") say(`Ran wide at ${course.zoneAt(state.d)?.name || "the corner"}!`);
+        const ev = step(state, input, course, dt / sub);
+        if (ev === "off") say(`Ran wide at ${course.zoneAt(state.d)?.name || "the corner"}!`);
+        else if (ev === "wall") say("Into the barrier!");
         if (state.d >= course.length) {
           // Interpolate the exact crossing time
           state.t -= (state.d - course.length) / state.v;
@@ -257,7 +276,8 @@ export async function renderGhost({ target, args, index, isCurrent }) {
     if (now - lastMsg > 1400 && phase !== "countdown") els.msg.classList.remove("show");
 
     // Cars
-    const pos = place(player, state.d);
+    if (phase === "run" && state.surface === "grass" && now - lastMsg > 1500) say("On the grass!");
+    const pos = place(player, state.d, state.x, Math.atan2(state.vx, Math.max(10, state.v)) * 0.8);
     if (player.userData.wheels) player.userData.wheels.forEach((w) => { w.rotation.x += (state.v * dt) / 0.36; });
     const ghostD = phase === "run" || phase === "done" ? interp(ghostT, ghostLap.d, state.t) : 0;
     place(ghost, ghostD);
@@ -266,11 +286,29 @@ export async function renderGhost({ target, args, index, isCurrent }) {
     // Chase camera
     const heading = player.rotation.y;
     const back = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
-    const want = pos.clone().addScaledVector(back, -9.5).add(new THREE.Vector3(0, 3.1, 0));
-    camPos.lerp(want, phase === "ready" ? 1 : 1 - Math.exp(-dt * 12));
+    const left = new THREE.Vector3(back.z, 0, -back.x);
+    let want; let look; let fov = 50 + Math.min(14, state.v / 7); let rigid = phase === "ready";
+    if (camMode === "onboard") {
+      want = pos.clone().addScaledVector(back, 0.05).add(new THREE.Vector3(0, 1.15, 0));
+      look = pos.clone().addScaledVector(back, 30).add(new THREE.Vector3(0, 0.6, 0));
+      fov = 75; rigid = true;
+    } else if (camMode === "side") {
+      // Alongside the car, slightly ahead, looking back at it
+      want = pos.clone().addScaledVector(left, 6).addScaledVector(back, 2.5).add(new THREE.Vector3(0, 1.3, 0));
+      look = pos.clone().addScaledVector(back, -0.5).add(new THREE.Vector3(0, 0.5, 0));
+      fov = 55; rigid = true;
+    } else if (camMode === "high") {
+      want = pos.clone().addScaledVector(back, -16).add(new THREE.Vector3(0, 8, 0));
+      look = pos.clone().addScaledVector(back, 18);
+      fov = 55;
+    } else {
+      want = pos.clone().addScaledVector(back, -7.4).add(new THREE.Vector3(0, 2.0, 0));
+      look = pos.clone().addScaledVector(back, 14).add(new THREE.Vector3(0, 0.9, 0));
+    }
+    camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 12));
     camera.position.copy(camPos);
-    camera.lookAt(pos.clone().addScaledVector(back, 10).add(new THREE.Vector3(0, 1, 0)));
-    camera.fov = 58 + Math.min(14, state.v / 7); camera.updateProjectionMatrix();
+    camera.lookAt(look);
+    camera.fov = fov; camera.updateProjectionMatrix();
     sun.position.copy(pos).addScaledVector(sunDirection, 300);
     sun.target.position.copy(pos);
     if (scene.userData.sky) scene.userData.sky.position.copy(camera.position);
@@ -294,6 +332,12 @@ export async function renderGhost({ target, args, index, isCurrent }) {
     frame = requestAnimationFrame(tick);
   };
 
+  addFullscreen(stage, target.querySelector("#t-fs"), resize);
+  target.querySelector("#t-cam").addEventListener("click", (e) => {
+    e.stopPropagation();
+    camMode = CAMS[(CAMS.indexOf(camMode) + 1) % CAMS.length];
+    say(`${camMode} camera`);
+  });
   resize();
   place(player, 0);
   overlayReady();

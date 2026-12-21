@@ -362,7 +362,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   }
 
   function drawOverlay(ctx, width, rows, lapText, status) {
-    ctx.fillStyle = "#e10600"; ctx.fillRect(14, 12, 5, 30);
+    ctx.fillStyle = "#3d7bff"; ctx.fillRect(14, 12, 5, 30);
     ctx.fillStyle = "#fff"; ctx.font = "700 15px 'Titillium Web', system-ui";
     ctx.fillText(`${race.name.toUpperCase()} ${season}`, 26, 25);
     ctx.font = "600 12px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.65)";

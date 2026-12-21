@@ -214,7 +214,7 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     }
 
     // Title + clock
-    ctx.fillStyle = "#e10600"; ctx.fillRect(16, 16, 5, 38);
+    ctx.fillStyle = "#3d7bff"; ctx.fillRect(16, 16, 5, 38);
     ctx.fillStyle = "#fff"; ctx.font = "700 17px 'Titillium Web', system-ui";
     ctx.fillText(`${race.name.toUpperCase()} ${season}`, 28, 32);
     ctx.font = "600 13px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.65)";
@@ -228,7 +228,7 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
       const rowH = 34;
       ctx.fillStyle = "rgba(10,10,16,.82)";
       ctx.fillRect(x0, 16, tw, 30 + rows.length * rowH);
-      ctx.fillStyle = "#e10600"; ctx.fillRect(x0, 16, tw, 4);
+      ctx.fillStyle = "#3d7bff"; ctx.fillRect(x0, 16, tw, 4);
       ctx.fillStyle = "#fff"; ctx.font = "700 12px 'Titillium Web', system-ui";
       ctx.fillText("GAP AT THIS POINT", x0 + 12, 38);
       rows.forEach((car, i) => {

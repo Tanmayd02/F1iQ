@@ -51,7 +51,21 @@ export function buildCourse(lap, grip = GRIP) {
   const length = d[d.length - 1];
   const envelope = (x) => interp(d, s, x) * grip;
   const zoneAt = (x) => zones.find((z) => x >= z.start && x <= z.end) || null;
-  return { length, zones, envelope, zoneAt, lapTime: lap.lap_time, startSpeed: s[0] * grip, timeAt: (x) => interp(d, lap.t, x) - lap.t[0] };
+  // Curvature of the racing line (1/m, positive = turning left), smoothed over ~50 m
+  const kappa = new Array(d.length).fill(0);
+  if (lap.x && lap.y) {
+    const heading = d.map((_, j) => {
+      const a = Math.max(0, j - 2); const b = Math.min(d.length - 1, j + 2);
+      return Math.atan2(lap.y[b] - lap.y[a], lap.x[b] - lap.x[a]);
+    });
+    for (let j = 1; j < d.length - 1; j += 1) {
+      let dh = heading[j + 1] - heading[j - 1];
+      dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+      kappa[j] = dh / Math.max(1, d[j + 1] - d[j - 1]);
+    }
+  }
+  const curvatureAt = (x) => interp(d, kappa, x);
+  return { length, zones, envelope, zoneAt, curvatureAt, lapTime: lap.lap_time, startSpeed: s[0] * grip, timeAt: (x) => interp(d, lap.t, x) - lap.t[0] };
 }
 
 export function brakingDistance(v, target) {
@@ -74,8 +88,41 @@ export function nextCorner(state, course) {
   return null;
 }
 
+export const HALF_WIDTH = 6.5; // m, track edge from the centre line
+const KERB = 1.4;
+const WALL = 13;
+
 export function newState(course) {
-  return { d: 0, v: course.startSpeed, t: 0, off: 0, offCount: 0 };
+  return { d: 0, v: course.startSpeed, t: 0, off: 0, offCount: 0, x: 0, vx: 0, surface: "track" };
+}
+
+/**
+ * Sideways motion. x is the distance left (+) or right (-) of the racing line.
+ * In fast corners the car slides towards the outside and you steer against it;
+ * the further you are from the line, the less grip you have.
+ */
+function lateral(state, input, course, dt) {
+  const kappa = course.curvatureAt(state.d);
+  const latAccel = state.v * state.v * Math.abs(kappa);
+  if (input.assist) {
+    state.vx = -state.x * 3;
+  } else {
+    const slide = latAccel > 12 ? ((latAccel - 12) / 28) * 4.5 * -Math.sign(kappa) : 0;
+    const steerRate = Math.min(9, 3 + state.v * 0.08);
+    state.vx = (input.steer || 0) * steerRate + slide;
+  }
+  state.x += state.vx * dt;
+  let event = null;
+  if (Math.abs(state.x) > WALL) {
+    state.x = Math.sign(state.x) * WALL;
+    state.v *= 0.5;
+    event = "wall";
+  }
+  const edge = Math.abs(state.x);
+  state.surface = edge <= HALF_WIDTH ? "track" : edge <= HALF_WIDTH + KERB ? "kerb" : "grass";
+  if (state.surface === "grass") state.v = Math.max(8, state.v - (7 + 0.004 * state.v * state.v) * dt);
+  if (state.surface === "kerb") state.v = Math.max(8, state.v - 2 * dt);
+  return event;
 }
 
 /** Advance the car by dt seconds. Returns "off" when it runs wide. */
@@ -90,9 +137,13 @@ export function step(state, input, course, dt) {
     if (next?.mustBrake) control = { throttle: false, brake: true };
   }
   state.v = Math.max(8, state.v + accel(state.v, control) * dt);
-  const limit = course.envelope(state.d);
+  const sideEvent = lateral(state, input, course, dt);
+  if (sideEvent) event = sideEvent;
+  // Off the racing line there is less grip
+  const limit = course.envelope(state.d) * (1 - 0.0025 * Math.min(state.x * state.x, 50));
   const hard = course.zoneAt(state.d);
   if (hard && state.off <= 0 && state.v > limit + TOLERANCE) {
+    state.x += -Math.sign(course.curvatureAt(state.d) || 1) * 4;
     state.v = limit * 0.6;
     state.off = 1.2;
     state.offCount += 1;
