@@ -1,7 +1,6 @@
 // Games: a hub page and one route per game.
 import { esc } from "../data.js";
 import { renderReaction } from "../games/reaction.js";
-import { renderGhost } from "../games/ghost.js";
 import { renderDrive } from "../games/drive.js";
 import { renderPitWall } from "../games/pitwall.js";
 import { renderPodium } from "../games/podium.js";
@@ -16,7 +15,7 @@ const GAMES = [
   },
   {
     key: "ghost", title: "Ghost racer", icon: "🏁",
-    blurb: "Drive a real qualifying lap in 3D against the pole sitter's ghost. You work the throttle and brakes; brake too late and you run wide.",
+    blurb: "One flying lap on a real track against a driver's real qualifying lap, shown as a see-through ghost car, with a live gap to it.",
     score: () => (best("ghost-any") ? `Best gap: ${best("ghost-any").label}` : ""),
   },
   {
@@ -51,7 +50,7 @@ export async function renderGames(app, { args, index, isCurrent }) {
   const target = app.querySelector("#game");
   const ctx = { target, args: rest, index, isCurrent };
   if (key === "reaction") return renderReaction(ctx);
-  if (key === "ghost") return renderGhost(ctx);
+  if (key === "ghost") return renderDrive({ ...ctx, mode: "quali" });
   if (key === "drive") return renderDrive(ctx);
   if (key === "pitwall") return renderPitWall(ctx);
   if (key === "podium") return renderPodium(ctx);

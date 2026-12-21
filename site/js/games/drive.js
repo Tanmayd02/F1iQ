@@ -53,18 +53,23 @@ function cloudTexture() {
   return t;
 }
 
-export async function renderDrive({ target, args, index, isCurrent }) {
+export async function renderDrive({ target, args, index, isCurrent, mode = "race" }) {
+  // "quali": one flying lap against a driver's real qualifying lap, shown as a ghost car.
+  const quali = mode === "quali";
+  const route = quali ? "#/games/ghost/" : "#/games/drive/";
   const races = racesWithLaps(index);
-  let [season, round] = args;
+  let [season, round, ghostArg] = args;
   season = Number(season); round = Number(round);
   if (!races.some((r) => r.season === season && r.round === round)) {
     const spa = races.find((r) => /Belgian/.test(r.name)) || races[0];
     ({ season, round } = spa);
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: "" };
-  try { Object.assign(settings, JSON.parse(localStorage.getItem("f1iq-drive") || "{}")); } catch { /* ignore */ }
-  const saveSettings = () => localStorage.setItem("f1iq-drive", JSON.stringify(settings));
+  const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: "", ghost: "" };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem(storeKey) || "{}")); } catch { /* ignore */ }
+  if (quali) Object.assign(settings, { laps: 1, cars: 2 });
+  const saveSettings = () => localStorage.setItem(storeKey, JSON.stringify(settings));
   const raceName = races.find((r) => r.season === season && r.round === round)?.name || "Grand Prix";
 
   // The game screen, with a loading screen until the world is built
@@ -73,6 +78,7 @@ export async function renderDrive({ target, args, index, isCurrent }) {
       <div class="stage3d drive-stage" id="stage">
         <canvas id="gl"></canvas>
         <div class="d-tower" id="tower"></div>
+        <div class="d-delta" id="delta"></div>
         <div class="d-timer"><div class="d-timer-head"><span>LAP</span><b id="lapno">1/${settings.laps}</b></div><b class="d-timer-now" id="laptime">0:00.000</b><div class="d-timer-row"><span>LAST</span><b id="lastlap">–</b></div><div class="d-timer-row best"><span>BEST</span><b id="bestlap">–</b></div></div>
         <canvas class="d-map" id="map" width="240" height="240"></canvas>
         <div class="d-dials"><canvas id="gauge" width="560" height="200"></canvas></div>
@@ -90,7 +96,7 @@ export async function renderDrive({ target, args, index, isCurrent }) {
         <div class="d-skip" id="skip">Tap or press Enter to skip</div>
         <div class="g-overlay d-menu" id="overlay"></div>
         <div class="d-loading" id="loading">
-          <div class="d-loading-brand">RACE THE FIELD</div>
+          <div class="d-loading-brand">${quali ? "BEAT THE GHOST" : "RACE THE FIELD"}</div>
           <div class="d-loading-track">${esc(raceName)} · ${season}</div>
           <div class="d-loading-bar"><i id="loadbar"></i></div>
           <div class="d-loading-row"><span id="loadstep">Loading lap data</span><b id="loadpct">0%</b></div>
@@ -110,14 +116,14 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   };
   const p = pad2(round);
-  const [race, track3d, quali, makeCar] = await Promise.all([
+  const [race, track3d, qualiData, makeCar] = await Promise.all([
     load(`${season}/${p}/race.json`),
     load(`${season}/${p}/track3d.json`).catch(() => null),
     load(`${season}/${p}/quali.json`).catch(() => null),
     carFactory(),
   ]);
   if (!isCurrent()) return;
-  const laps = quali?.laps || {};
+  const laps = qualiData?.laps || {};
   const order = Object.keys(laps).sort((a, b) => laps[a].lap_time - laps[b].lap_time);
   if (!track3d || !order.length) {
     target.innerHTML = '<div class="empty">This race has no lap data for the game. Pick another one.</div>';
@@ -125,6 +131,9 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   }
   const name = (c) => race.drivers?.[c]?.name || c;
   if (!laps[settings.team]) settings.team = order[0];
+  if (ghostArg && laps[ghostArg]) settings.ghost = ghostArg;
+  if (!laps[settings.ghost]) settings.ghost = order[0];
+  if (quali) settings.team = settings.ghost;
   garagePanel(target.querySelector("#garage"), () => { location.reload(); });
   await progressTo(15, "Building the circuit");
 
@@ -256,6 +265,8 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   let player; let rivals = []; let carObjects = [];
   let phase = "ready"; // ready (menu), intro (flyover), lights, run, done
   let introT = 0; let throttleLevel = 0; let lastLap = null;
+  let flyingFrom = null; // quali: race time when the flying lap started
+  const ghostKey = () => `ghost-${season}-${round}-${settings.ghost}`;
   let lightsT = 0; let goAt = 0; let raceT = 0;
   let lapStartT = 0; let bestLap = null; const lapTimes = [];
   let lastMsg = 0; let finishOrder = [];
@@ -268,7 +279,7 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   const els = {
     lapno: target.querySelector("#lapno"), laptime: target.querySelector("#laptime"), bestlap: target.querySelector("#bestlap"),
     tower: target.querySelector("#tower"), msg: target.querySelector("#msg"), overlay: target.querySelector("#overlay"),
-    lastlap: target.querySelector("#lastlap"), banner: target.querySelector("#banner"), skip: target.querySelector("#skip"),
+    lastlap: target.querySelector("#lastlap"), delta: target.querySelector("#delta"), banner: target.querySelector("#banner"), skip: target.querySelector("#skip"),
     gauge: target.querySelector("#gauge"), map: target.querySelector("#map"),
   };
   const say = (text) => { els.msg.textContent = text; els.msg.classList.add("show"); lastMsg = performance.now(); };
@@ -290,11 +301,12 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   };
   const setup = () => {
     disposeCars();
-    const field = order.filter((c) => c !== settings.team).slice(0, Math.max(1, settings.cars - 1));
+    const field = quali ? [settings.ghost] : order.filter((c) => c !== settings.team).slice(0, Math.max(1, settings.cars - 1));
     const slots = field.length + 1;
-    const playerSlot = settings.grid === "pole" ? 0 : settings.grid === "middle" ? Math.floor(slots / 2) : slots - 1;
-    const slotAlong = (k) => -(6 + k * 8);
-    const slotLane = (k) => (k % 2 === 0 ? 2.4 : -2.4);
+    const playerSlot = quali ? 1 : settings.grid === "pole" ? 0 : settings.grid === "middle" ? Math.floor(slots / 2) : slots - 1;
+    // In qualifying you start from the pit exit side, 350 m before the line.
+    const slotAlong = (k) => (quali ? -350 : -(6 + k * 8));
+    const slotLane = (k) => (quali ? 0 : k % 2 === 0 ? 2.4 : -2.4);
     // Player
     const pCar = newCar(road, slotAlong(playerSlot), slotLane(playerSlot), 0);
     const pModel = makeCar(scheme(settings.team), "#e10600", { number: race.drivers?.[settings.team]?.number }, true);
@@ -308,8 +320,14 @@ export async function renderDrive({ target, args, index, isCurrent }) {
       const lap = laps[code];
       const L = lap.d[lap.d.length - 1];
       const model = makeCar(scheme(code), "#e8e8e8", { number: race.drivers?.[code]?.number, lod: mobile ? "low" : "high" }, false);
-      model.add(contactShadow());
-      const tag = labelSprite(code, race.drivers?.[code]?.color || "#fff");
+      if (quali) {
+        // The ghost: see-through, casts no shadow
+        model.traverse((m) => {
+          if (!m.isMesh) return;
+          m.material = m.material.clone(); m.material.transparent = true; m.material.opacity = 0.4; m.material.depthWrite = false; m.castShadow = false;
+        });
+      } else model.add(contactShadow());
+      const tag = labelSprite(quali ? `${code} GHOST` : code, race.drivers?.[code]?.color || "#fff");
       // A small name board over the car, sized in metres so it shrinks with distance
       tag.material.sizeAttenuation = true; tag.material.depthTest = true;
       tag.scale.set(1.4, 0.52, 1); tag.position.y = 1.75;
@@ -319,9 +337,10 @@ export async function renderDrive({ target, args, index, isCurrent }) {
       const startD = slotAlong(k) * (L / road.length);
       return { code, lap, L, d: startD, hint: -1, off: 0, tag, v: 0, lane: slotLane(k), laneTarget: 0, pace: pace * (0.985 + Math.random() * 0.02), react: 0.15 + Math.random() * 0.35, model, finished: null };
     });
-    phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null;
-    els.bestlap.textContent = "–"; els.lastlap.textContent = "–";
-    target.querySelector("#lapno").textContent = `1/${settings.laps}`;
+    if (quali) { rivals[0].d = 0; rivals[0].ghostT = laps[settings.ghost].t.map((t) => t - laps[settings.ghost].t[0]); }
+    phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null; flyingFrom = null;
+    els.bestlap.textContent = quali && best(ghostKey()) ? lapTime(best(ghostKey()).value) : "–"; els.lastlap.textContent = "–";
+    target.querySelector("#lapno").textContent = quali ? "OUT" : `1/${settings.laps}`;
     setLights(0);
     drawMapBase();
     placeAll(0);
@@ -332,12 +351,14 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   const rivalProgress = (r) => (r.d / r.L) * road.length;
   const playerProgress = () => progress(player.car, road);
 
-  const summary = () => `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals · aids ${settings.assist ? "on" : "off"}`;
+  const summary = () => (quali
+    ? `Ghost: ${name(settings.ghost)}, ${lapTime(laps[settings.ghost].lap_time)} · aids ${settings.assist ? "on" : "off"}`
+    : `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals · aids ${settings.assist ? "on" : "off"}`);
   const option = (id, label, values, current) => `<label>${label}<select id="${id}">${values.map(([v, t]) => `<option value="${v}" ${String(v) === String(current) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
   const showMenu = (view) => {
     phase = "ready";
     stage.classList.add("menu-open");
-    const b = best(`drive-${season}-${round}`);
+    const b = best(quali ? ghostKey() : `drive-${season}-${round}`);
     let html = "";
     if (view === "circuits") {
       html = `
@@ -351,11 +372,12 @@ export async function renderDrive({ target, args, index, isCurrent }) {
         <div class="d-menu-card">
           <div class="d-menu-tag">Settings</div>
           <div class="d-settings">
+            ${quali ? option("s-ghost", "Ghost", order.map((c, i) => [c, `P${i + 1} ${c} · ${lapTime(laps[c].lap_time)}`]), settings.ghost) : `
             ${option("s-team", "Your team", order.map((c) => [c, `${race.drivers?.[c]?.team || c} (${c})`]), settings.team)}
             ${option("s-laps", "Laps", [1, 3, 5, 10].map((n) => [n, String(n)]), settings.laps)}
             ${option("s-level", "Rivals", Object.keys(PACE).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), settings.level)}
             ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
-            ${option("s-cars", "Cars", [6, 10, 20].map((n) => [n, String(n)]), settings.cars)}
+            ${option("s-cars", "Cars", [6, 10, 20].map((n) => [n, String(n)]), settings.cars)}`}
             ${option("s-assist", "Driving aids", [["1", "On (brakes for corners)"], ["0", "Off"]], settings.assist ? "1" : "0")}
           </div>
           <button class="d-menu-btn primary" data-view="apply">Save</button>
@@ -364,11 +386,11 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     } else {
       html = `
         <div class="d-menu-card">
-          <div class="d-menu-tag">Ready to race?</div>
+          <div class="d-menu-tag">${quali ? "Qualifying" : "Ready to race?"}</div>
           <h2>${esc(race.name)}</h2>
           <p class="d-menu-sub">${esc(summary())}</p>
           ${b ? `<p class="d-menu-sub">Your best here: ${esc(b.label)}</p>` : ""}
-          <button class="d-menu-btn primary" id="startbtn">Start the race</button>
+          <button class="d-menu-btn primary" id="startbtn">${quali ? "Start your lap" : "Start the race"}</button>
           <button class="d-menu-btn" data-view="circuits">Choose a circuit</button>
           <button class="d-menu-btn" data-view="settings">Settings</button>
           <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : "↑ gas · ↓ brake · ← → steer · 🎥 camera · Enter to start"}</p>
@@ -377,11 +399,12 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     els.overlay.innerHTML = html;
     els.overlay.classList.add("show");
     els.overlay.querySelector("#startbtn")?.addEventListener("click", startIntro);
-    els.overlay.querySelectorAll("[data-go]").forEach((btn) => btn.addEventListener("click", () => { location.hash = `#/games/drive/${btn.dataset.go}`; }));
+    els.overlay.querySelectorAll("[data-go]").forEach((btn) => btn.addEventListener("click", () => { location.hash = `${route}${btn.dataset.go}`; }));
     els.overlay.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", () => {
       if (btn.dataset.view === "apply") {
         const v = (id) => els.overlay.querySelector(`#${id}`).value;
-        Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1" });
+        if (quali) Object.assign(settings, { ghost: v("s-ghost"), team: v("s-ghost"), assist: v("s-assist") === "1" });
+        else Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1" });
         saveSettings(); setup(); return;
       }
       showMenu(btn.dataset.view);
@@ -425,6 +448,29 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     els.overlay.querySelector("#again").addEventListener("click", restart);
   };
   const progressOf = (c) => (c === player ? playerProgress() : rivalProgress(c));
+  const finishQuali = (time) => {
+    phase = "done";
+    const ghostTime = laps[settings.ghost].lap_time;
+    const gap = time - ghostTime;
+    const label = `${lapTime(time)} (${gap >= 0 ? "+" : "−"}${Math.abs(gap).toFixed(3)})${settings.assist ? " with aids" : ""}`;
+    const isBest = submit(ghostKey(), time, label, true);
+    if (!settings.assist) submit("ghost-any", -gap, `${gap >= 0 ? "+" : "−"}${Math.abs(gap).toFixed(3)} at ${race.name.replace(" Grand Prix", "")}`);
+    const grid = order.map((c) => laps[c].lap_time).filter((t) => t < time).length + 1;
+    lastLap = time; els.lastlap.textContent = lapTime(time);
+    if (isBest) els.bestlap.textContent = lapTime(time);
+    setTimeout(() => {
+      els.overlay.innerHTML = `
+        <div class="g-card d-results">
+          <h2>${gap < 0 ? "You beat the ghost!" : "Lap complete"}</h2>
+          <div class="big-score">${lapTime(time)}</div>
+          <p><b class="${gap < 0 ? "good" : "bad"}">${gap >= 0 ? "+" : "−"}${Math.abs(gap).toFixed(3)} s</b> vs ${esc(name(settings.ghost))}</p>
+          <p class="muted">That would have put you P${grid} on the real grid.${isBest ? " New best here!" : ""}</p>
+          <button class="btn primary big" id="again">Go again</button>
+        </div>`;
+      els.overlay.classList.add("show");
+      els.overlay.querySelector("#again").addEventListener("click", restart);
+    }, 1500);
+  };
 
   // ------------------------------------------------------------ controls
   const keys = { ArrowUp: "throttle", KeyW: "throttle", ArrowDown: "brake", KeyS: "brake", Space: "brake", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
@@ -551,6 +597,15 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   };
 
   const stepRivals = (dt) => {
+    if (quali) {
+      const g = rivals[0];
+      const t = flyingFrom == null ? 0 : raceT - flyingFrom;
+      const prev = g.d;
+      g.d = flyingFrom == null ? 0 : interp(g.ghostT, g.lap.d, Math.min(t, g.ghostT[g.ghostT.length - 1]));
+      g.v = dt > 0 ? Math.max(0, (g.d - prev) / dt) : 0;
+      g.model.visible = flyingFrom != null && Math.hypot(g.model.position.x - player.car.x, g.model.position.z - player.car.z) > 4;
+      return;
+    }
     const sorted = rivals.slice().sort((a, b) => rivalProgress(b) - rivalProgress(a));
     const pProg = playerProgress();
     const pLane = road.locate(player.car.x, player.car.z, player.car.hint).offset;
@@ -578,6 +633,7 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   };
 
   const collide = () => {
+    if (quali) return;
     const pc = player.car;
     const fx = Math.sin(pc.heading); const fz = Math.cos(pc.heading);
     const lx = fz; const lz = -fx;
@@ -638,7 +694,10 @@ export async function renderDrive({ target, args, index, isCurrent }) {
           : { throttle: input.throttle, brake: input.brake, steer: steerValue, assist: settings.assist };
         const ev = stepCar(pc, control, road, dt / sub);
         if (ev.includes("wall")) { say("Into the barrier!"); shake = 0.6; }
-        if (ev.includes("lap") && phase === "run") {
+        if (ev.includes("lap") && phase === "run" && quali) {
+          if (pc.lap === 0 && flyingFrom == null) { flyingFrom = raceT; lapStartT = raceT; say("Flying lap!"); target.querySelector("#lapno").textContent = "FLYING"; }
+          else if (pc.lap >= 1 && !player.finished) { player.finished = raceT - flyingFrom; finishQuali(player.finished); }
+        } else if (ev.includes("lap") && phase === "run") {
           if (pc.lap >= 1) {
             const lt = raceT - lapStartT;
             lapTimes.push(lt); lastLap = lt; els.lastlap.textContent = lapTime(lt);
@@ -729,12 +788,21 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     if (hudTick <= 0) {
       hudTick = 0.2;
       const rows = finishOrder.concat([player, ...rivals].filter((c) => !c.finished).sort((a, b) => progressOf(b) - progressOf(a)));
-      drawTower(rows);
+      if (!quali) drawTower(rows); else els.tower.innerHTML = "";
       drawMap();
     }
     const lapNow = Math.min(settings.laps, Math.max(1, pc.lap + 1));
     els.lapno.textContent = `${lapNow}/${settings.laps}`;
-    els.laptime.textContent = lapTime(phase === "run" ? raceT - lapStartT : 0);
+    els.laptime.textContent = lapTime(phase === "run" && !(quali && flyingFrom == null) ? raceT - lapStartT : 0);
+    if (quali) {
+      const g = rivals[0];
+      if (flyingFrom != null && phase === "run") {
+        const s = Math.max(0, Math.min(pc.along, road.length)) * (g.L / road.length);
+        const delta = (raceT - flyingFrom) - interp(g.lap.d, g.ghostT, s);
+        els.delta.className = `d-delta show ${delta <= 0 ? "good" : "bad"}`;
+        els.delta.innerHTML = `<span>vs ${esc(g.code)}</span><b>${delta <= 0 ? "−" : "+"}${Math.abs(delta).toFixed(3)}</b>`;
+      } else els.delta.className = "d-delta";
+    }
     if (now - lastMsg > 1500) els.msg.classList.remove("show");
     renderer.render(scene, camera);
     frame = requestAnimationFrame(tick);
