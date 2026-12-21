@@ -30,27 +30,41 @@ function gearFor(kmh) {
   return { gear: g, rpm };
 }
 
-function softTexture(inner, outer, size = 64) {
-  const c = document.createElement("canvas"); c.width = c.height = size;
-  const ctx = c.getContext("2d");
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, inner); g.addColorStop(1, outer);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+// Soft white puffs for smoke, clouds and glare. Built pixel by pixel (white, with
+// only the alpha changing): canvas gradients on iPhone come out with coloured
+// grain at low alpha, which showed as rainbow speckles.
+function alphaTexture(width, height, alphaAt) {
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    const i = (y * width + x) * 4;
+    data[i] = 255; data[i + 1] = 255; data[i + 2] = 255;
+    data[i + 3] = Math.round(255 * Math.max(0, Math.min(1, alphaAt(x, y))));
+  }
+  const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.needsUpdate = true;
   return t;
 }
 
+function softTexture(strength = 1, size = 64) {
+  const h = size / 2;
+  return alphaTexture(size, size, (x, y) => {
+    const d = Math.hypot(x + 0.5 - h, y + 0.5 - h) / h;
+    return strength * (1 - Math.min(1, d)) ** 2;
+  });
+}
+
 function cloudTexture() {
-  const c = document.createElement("canvas"); c.width = 256; c.height = 128;
-  const ctx = c.getContext("2d");
-  for (let i = 0; i < 26; i += 1) {
-    const x = 40 + Math.random() * 176; const y = 50 + Math.random() * 40 - Math.abs(x - 128) * 0.15; const r = 18 + Math.random() * 30;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, "rgba(255,255,255,.55)"); g.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  const puffs = Array.from({ length: 26 }, () => {
+    const x = 40 + Math.random() * 176;
+    return { x, y: 50 + Math.random() * 40 - Math.abs(x - 128) * 0.15, r: 18 + Math.random() * 30 };
+  });
+  return alphaTexture(256, 128, (x, y) => {
+    let a = 0;
+    for (const p of puffs) { const d = Math.hypot(x - p.x, y - p.y) / p.r; if (d < 1) a = a + (1 - a) * 0.55 * (1 - d); }
+    return a;
+  });
 }
 
 export async function renderDrive({ target, args, index, isCurrent, mode = "race" }) {
@@ -178,14 +192,14 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   // Sun glare
   const flare = new THREE.Lensflare();
-  flare.addElement(new THREE.LensflareElement(softTexture("rgba(255,250,235,1)", "rgba(255,240,200,0)", 128), 420, 0, new THREE.Color(1, 0.97, 0.9)));
-  const ring = softTexture("rgba(255,255,255,.35)", "rgba(255,255,255,0)");
+  flare.addElement(new THREE.LensflareElement(softTexture(1, 128), 420, 0, new THREE.Color(1, 0.97, 0.9)));
+  const ring = softTexture(0.35);
   [[60, 0.4], [90, 0.6], [140, 0.75], [70, 0.95]].forEach(([size, dist]) => flare.addElement(new THREE.LensflareElement(ring, size, dist, new THREE.Color(0.7, 0.85, 1))));
   flare.position.copy(center).addScaledVector(sunDirection, 5000);
   scene.add(flare);
 
   // Tyre smoke and dust
-  const smokeTex = softTexture("rgba(255,255,255,.9)", "rgba(255,255,255,0)");
+  const smokeTex = softTexture(0.9);
   const smoke = [];
   for (let i = 0; i < (mobile ? 40 : 90); i += 1) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, transparent: true, depthWrite: false, opacity: 0 }));
@@ -207,7 +221,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       s.position.y += s.userData.vy * dt;
       const k = 1 - s.userData.life;
       s.scale.setScalar(s.userData.size * (1 + k * 3));
-      s.material.opacity = 0.5 * s.userData.life;
+      s.material.opacity = 0.3 * s.userData.life;
     }
   };
 
@@ -583,7 +597,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const placeAll = (dt) => {
     const pc = player.car;
     player.model.position.set(pc.x, pc.y + 0.08, pc.z);
-    player.model.rotation.y = pc.heading + pc.slip * 0.25 * Math.sign(pc.yawRate);
+    player.model.rotation.y = pc.heading + Math.min(0.08, pc.slip * 0.1) * Math.sign(pc.yawRate);
     if (player.model.userData.wheels) player.model.userData.wheels.forEach((w) => { w.rotation.x += (pc.v * dt) / 0.36; });
     for (const r of rivals) {
       let p;
@@ -751,7 +765,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const fwd = tmpV.set(Math.sin(pc.heading), 0, Math.cos(pc.heading));
     const wheelspin = phase === "run" && input.throttle && pc.v < 22 && raceT < 4;
     const lockup = pc.braking && pc.v > 30 && !settings.assist && input.brake && pc.slip > 0.05;
-    if ((pc.slip > 0.18 || wheelspin || lockup || (pc.surface === "grass" && pc.v > 8)) && Math.random() < 0.8) {
+    if ((pc.slip > 0.45 || wheelspin || lockup || (pc.surface === "grass" && pc.v > 8)) && Math.random() < 0.35) {
       const side = new THREE.Vector3(fwd.z, 0, -fwd.x);
       const rear = pm.position.clone().addScaledVector(fwd, -1.9).add(new THREE.Vector3(0, 0.4, 0));
       const color = pc.surface === "grass" ? "#9b8a62" : "#e6e6e6";

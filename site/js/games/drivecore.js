@@ -146,7 +146,10 @@ export function assistBrake(car, track) {
 export function stepCar(car, input, track, dt) {
   const events = [];
   // Steering: less lock at speed, smoothed like a real rack
-  const maxSteer = 0.5 / (1 + car.v / 15);
+  // Speed-sensitive steering: full lock asks for just a little more than the tyres
+  // can give, so a held steering button turns hard without spinning into a skid.
+  const gripSteer = car.v > 25 ? Math.atan((gripAt(car.v, car.surface) * 1.15 * WHEELBASE) / (car.v * car.v)) : 1;
+  const maxSteer = Math.min(0.5 / (1 + car.v / 15), gripSteer);
   let wanted = -(input.steer || 0) * maxSteer;
   if (input.assist) {
     // Gentle help: steer towards the track direction when the player isn't steering

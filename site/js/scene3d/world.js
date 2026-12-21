@@ -450,14 +450,16 @@ let blobTexture = null;
 /** A soft dark patch under a car, so it sits on the track even far from the sun's shadow. */
 export function contactShadow() {
   if (!blobTexture) {
-    blobTexture = canvasTexture(128, (ctx, size) => {
-      const g = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-      g.addColorStop(0, "rgba(0,0,0,0.75)");
-      g.addColorStop(0.55, "rgba(0,0,0,0.45)");
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.clearRect(0, 0, size, size);
-      ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
-    }, false);
+    // Built pixel by pixel: canvas gradients give coloured grain on iPhone.
+    const size = 128; const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) {
+      const d = Math.min(1, Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2));
+      const a = d < 0.55 ? 0.75 - (0.3 * d) / 0.55 : 0.45 * (1 - (d - 0.55) / 0.45);
+      data[(y * size + x) * 4 + 3] = Math.round(255 * a);
+    }
+    blobTexture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    blobTexture.magFilter = THREE.LinearFilter; blobTexture.minFilter = THREE.LinearMipmapLinearFilter; blobTexture.generateMipmaps = true;
+    blobTexture.needsUpdate = true;
   }
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(2.9, 6.6).rotateX(-Math.PI / 2),
