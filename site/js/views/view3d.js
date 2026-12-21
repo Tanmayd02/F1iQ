@@ -6,7 +6,8 @@ import { cleanup, onResize } from "../lifecycle.js";
 import { livery } from "../liveries.js";
 import { canRecord, startRecording } from "../video.js";
 import { buildCar } from "../scene3d/car.js";
-import { canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
+import { addFullscreen, isFullscreen } from "../fullscreen.js";
+import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
 
 export { buildCar };
@@ -55,6 +56,11 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         <div class="hud-top" id="hud-top"></div>
         <div class="tower3d" id="tower"></div>
         <div class="dash" id="dash"></div>
+        <div class="stage-tools">
+          <button class="tool" id="t-play" title="Play or pause">▶</button>
+          <button class="tool" id="t-cam" title="Next camera">🎥</button>
+          <button class="tool" id="t-fs" title="Full screen">⛶</button>
+        </div>
       </div>
       <input type="range" class="scrubber" id="scrub" step="0.1">
       <p class="note">Track shape and elevation come from a real pole lap in the F1 timing feed, and the cars move on their real recorded positions. Tap or click a car to follow it. Car colours are styled on each team's colours; they are not the official liveries.${mobile ? "" : " Drag to look around in Free camera mode, scroll to zoom."}</p>
@@ -62,13 +68,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   const canvas = target.querySelector("#gl");
   const stage = target.querySelector("#stage");
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, preserveDrawingBuffer: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
-  renderer.shadowMap.enabled = !mobile;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.85;
+  const renderer = createRenderer(canvas, mobile);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 12000);
@@ -112,7 +112,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   center.divideScalar(points.length);
   const radius = Math.max(...points.map((p) => p.distanceTo(center)));
   scene.fog.near = radius * 1.2;
-  scene.fog.far = radius * 6;
+  scene.fog.far = Math.max(radius * 6, radius + 3600);
+  scene.add(buildHorizon(center, radius, Math.min(...points.map((p) => p.y))));
 
   // ------------------------------------------------------------ cars
   const driverColor = (code) => race.drivers[code]?.color || "#888888";
@@ -126,7 +127,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   const makeCar = (code) => {
     const group = new THREE.Group();
-    const model = buildCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number, lod: mobile ? "low" : "high" });
+    const model = buildCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number });
+    model.add(contactShadow());
     group.add(model);
     const label = labelSprite(code, driverColor(code));
     label.position.y = 3.2;
@@ -261,8 +263,9 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     const forward = new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
     let want; let look;
     if (cameraMode === "chase") {
-      want = p.clone().addScaledVector(forward, -11).add(new THREE.Vector3(0, 3.6, 0));
-      look = p.clone().addScaledVector(forward, 8).add(new THREE.Vector3(0, 1, 0));
+      // Low and close behind the car, like a TV chase camera
+      want = p.clone().addScaledVector(forward, -7.6).add(new THREE.Vector3(0, 2.1, 0));
+      look = p.clone().addScaledVector(forward, 14).add(new THREE.Vector3(0, 0.9, 0));
     } else if (cameraMode === "onboard") {
       want = p.clone().addScaledVector(forward, 0.05).add(new THREE.Vector3(0, 1.15, 0));
       look = p.clone().addScaledVector(forward, 30).add(new THREE.Vector3(0, 0.6, 0));
@@ -293,7 +296,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     camLook.lerp(look, rigid ? 1 : 1 - Math.exp(-dt * 10));
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    camera.fov = cameraMode === "tv" ? Math.max(14, Math.min(55, 900 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : 55;
+    camera.fov = cameraMode === "tv" ? Math.max(14, Math.min(55, 900 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 50 : 55;
     camera.updateProjectionMatrix();
     firstFrame = false;
     for (const other of cars) {
@@ -320,7 +323,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     } else {
       hudTop.innerHTML = `<b>${esc(race.name.toUpperCase())}</b><span>QUALIFYING · ${lapTime(Math.max(0, t))}</span>`;
     }
-    const maxRows = mobile ? 5 : 20;
+    const maxRows = mobile ? (isFullscreen(stage) ? 6 : 3) : 20;
     const shown = rows.slice(0, maxRows);
     if (followCode && !shown.some((r) => r.code === followCode)) {
       const r = rows.find((x) => x.code === followCode);
@@ -359,7 +362,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const followSelect = target.querySelector("#follow");
   const scrub = target.querySelector("#scrub");
   const playButton = target.querySelector("#play");
-  const setPlaying = (v) => { playing = v; playButton.textContent = playing ? "❚❚ Pause" : "▶ Play"; };
+  const toolPlay = target.querySelector("#t-play");
+  const setPlaying = (v) => { playing = v; playButton.textContent = playing ? "❚❚ Pause" : "▶ Play"; toolPlay.textContent = playing ? "❚❚" : "▶"; };
   const refreshControls = () => {
     speedSelect.innerHTML = SPEEDS.map((s) => `<option value="${s}" ${s === speed ? "selected" : ""}>${s}×</option>`).join("");
     followSelect.innerHTML = cars.map((c) => `<option value="${c.code}" ${c.code === followCode ? "selected" : ""}>${c.code}</option>`).join("");
@@ -379,6 +383,14 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   playButton.addEventListener("click", () => { if (t >= tMax) t = tMin; setPlaying(!playing); });
   speedSelect.addEventListener("change", () => { speed = Number(speedSelect.value); });
   followSelect.addEventListener("change", () => { followCode = followSelect.value; firstFrame = true; drawHud(); });
+  toolPlay.addEventListener("click", (e) => { e.stopPropagation(); playButton.click(); });
+  target.querySelector("#t-cam").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const select = target.querySelector("#camera");
+    select.selectedIndex = (select.selectedIndex + 1) % select.options.length;
+    select.dispatchEvent(new Event("change"));
+  });
+  addFullscreen(stage, target.querySelector("#t-fs"), () => { resize(); firstFrame = true; });
   target.querySelector("#camera").addEventListener("change", (e) => {
     cameraMode = e.target.value;
     controls.enabled = cameraMode === "free";
@@ -425,9 +437,13 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   });
 
   const resize = () => {
-    const width = stage.clientWidth;
-    const height = Math.round(Math.max(320, Math.min(window.innerHeight * 0.72, width * 0.6)));
-    stage.style.height = `${height}px`;
+    const full = isFullscreen(stage);
+    const width = full ? window.innerWidth : stage.clientWidth;
+    // Phones get a tall stage; computers a wide one
+    const height = full ? window.innerHeight
+      : mobile ? Math.round(Math.max(380, Math.min(window.innerHeight * 0.66, width * 1.3)))
+        : Math.round(Math.max(320, Math.min(window.innerHeight * 0.72, width * 0.6)));
+    stage.style.height = full ? "" : `${height}px`;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();

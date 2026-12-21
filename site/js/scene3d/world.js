@@ -284,7 +284,10 @@ export function buildTerrain(points, grassMap) {
     const t = Math.min(1, Math.max(0, (d - 25) / 160));
     const h = nearestY * (1 - t) + far * t;
     const edge = Math.min(1, Math.max(0, (d - 400) / 1200));
-    return h * (1 - edge) + minY * edge - (d < 40 ? 1.2 : 0.6);
+    // Rolling countryside that grows away from the track
+    const swell = Math.min(1, Math.max(0, (d - 90) / 600));
+    const hills = (Math.sin(x / 170) * Math.cos(z / 210) * 0.6 + Math.sin(x / 61 + z / 83) * 0.25 + Math.cos(z / 47 - x / 120) * 0.15) * 38 * swell;
+    return h * (1 - edge) + minY * edge + Math.max(-6, hills) - (d < 40 ? 1.2 : 0.6);
   };
   const segments = 200;
   const geometry = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, segments, segments);
@@ -395,3 +398,67 @@ export function interp(xs, ys, x) {
   return ys[lo] + (ys[hi] - ys[lo]) * f;
 }
 
+
+/** WebGL renderer with the same look on phones and computers. */
+export function createRenderer(canvas, mobile) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.9;
+  return renderer;
+}
+
+let blobTexture = null;
+/** A soft dark patch under a car, so it sits on the track even far from the sun's shadow. */
+export function contactShadow() {
+  if (!blobTexture) {
+    blobTexture = canvasTexture(128, (ctx, size) => {
+      const g = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+      g.addColorStop(0, "rgba(0,0,0,0.75)");
+      g.addColorStop(0.55, "rgba(0,0,0,0.45)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.clearRect(0, 0, size, size);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
+    }, false);
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.9, 6.6).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: blobTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 }),
+  );
+  mesh.position.y = 0.03;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+/** A ring of distant hills and mountains around the circuit, fading into the haze. */
+export function buildHorizon(center, radius, baseY) {
+  const group = new THREE.Group();
+  const layers = [
+    { r: radius + 1400, h: 160, color: "#4f6e4a", seed: 1 },
+    { r: radius + 2600, h: 420, color: "#6d8196", seed: 2 },
+  ];
+  for (const layer of layers) {
+    const segments = 160;
+    const positions = [];
+    const index = [];
+    for (let i = 0; i <= segments; i += 1) {
+      const a = (i / segments) * Math.PI * 2;
+      const n = Math.sin(a * 3 + layer.seed) * 0.35 + Math.sin(a * 7 + layer.seed * 2) * 0.25 + Math.sin(a * 17 + layer.seed * 5) * 0.12 + 0.55;
+      const h = layer.h * Math.max(0.15, n);
+      const x = center.x + Math.cos(a) * layer.r;
+      const z = center.z + Math.sin(a) * layer.r;
+      positions.push(x, baseY - 40, z, x, baseY + h, z);
+      if (i < segments) { const j = i * 2; index.push(j, j + 2, j + 1, j + 1, j + 2, j + 3); }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: layer.color, side: THREE.DoubleSide, flatShading: true }));
+    group.add(mesh);
+  }
+  return group;
+}

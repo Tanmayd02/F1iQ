@@ -81,7 +81,7 @@ export async function renderDriversIndex(app, { season, isCurrent }) {
   });
 
   app.innerHTML = `
-    <div class="hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+    <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content"><div class="eyebrow">Formula 1 · drivers</div><h1>Drivers</h1>
       <p class="sub" style="margin:0">The ${season} grid, and every driver to start a championship race since 1950. Pick anyone for their full career, records and fun facts.</p></div>
     </div>
@@ -194,7 +194,7 @@ export async function renderTeamsIndex(app, { season, isCurrent }) {
     return { t, team, drivers, scheme: livery(t.team_name, data.team_colors?.[t.team_name]) };
   });
   app.innerHTML = `
-    <div class="hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+    <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content"><div class="eyebrow">Formula 1 · teams</div><h1>Teams</h1>
       <p class="sub" style="margin:0">The ${season} constructors and every team since 1950. Open a team for its history, records, drivers and a 3D car in its colours.</p></div>
     </div>

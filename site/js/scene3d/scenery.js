@@ -22,8 +22,8 @@ export function skyAndLight(scene, renderer, { mobile }) {
   const sky = new THREE.Sky();
   sky.scale.setScalar(10000);
   const u = sky.material.uniforms;
-  u.turbidity.value = 2.5;
-  u.rayleigh.value = 2.2;
+  u.turbidity.value = 1.8;
+  u.rayleigh.value = 2.8;
   u.mieCoefficient.value = 0.004;
   u.mieDirectionalG.value = 0.82;
   const elevation = THREE.MathUtils.degToRad(36);
@@ -51,8 +51,8 @@ export function skyAndLight(scene, renderer, { mobile }) {
   scene.fog = new THREE.Fog("#c4d6e4", 600, 4200);
   scene.add(new THREE.HemisphereLight("#cfe4ff", "#4a6a35", 0.35));
   const sun = new THREE.DirectionalLight("#fff1d8", 2.4);
-  sun.castShadow = !mobile;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.03;
   const size = 70;

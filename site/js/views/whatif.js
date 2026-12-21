@@ -33,7 +33,7 @@ export async function renderWhatIf(app, { season, isCurrent }) {
   let current = rounds[rounds.length - 1];
 
   app.innerHTML = `
-    <div class="hero" style="--c1:#e10600;--c2:#3a0a0a;--stripe:linear-gradient(90deg,#e10600,#e10600)">
+    <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content"><div class="eyebrow">${season} · what if?</div><h1>Championship what-ifs</h1>
       <p class="sub" style="margin:0">Change who finished where in any race and see how the title fight would have ended. Sprint points stay as they really were.</p></div>
     </div>
