@@ -583,7 +583,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const placeAll = (dt) => {
     const pc = player.car;
     player.model.position.set(pc.x, pc.y + 0.08, pc.z);
-    player.model.rotation.y = pc.heading + pc.slip * 0.25 * Math.sign(pc.yawRate);
+    player.model.rotation.y = pc.heading + Math.min(0.08, pc.slip * 0.1) * Math.sign(pc.yawRate);
     if (player.model.userData.wheels) player.model.userData.wheels.forEach((w) => { w.rotation.x += (pc.v * dt) / 0.36; });
     for (const r of rivals) {
       let p;
@@ -751,7 +751,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const fwd = tmpV.set(Math.sin(pc.heading), 0, Math.cos(pc.heading));
     const wheelspin = phase === "run" && input.throttle && pc.v < 22 && raceT < 4;
     const lockup = pc.braking && pc.v > 30 && !settings.assist && input.brake && pc.slip > 0.05;
-    if ((pc.slip > 0.18 || wheelspin || lockup || (pc.surface === "grass" && pc.v > 8)) && Math.random() < 0.8) {
+    if ((pc.slip > 0.45 || wheelspin || lockup || (pc.surface === "grass" && pc.v > 8)) && Math.random() < 0.8) {
       const side = new THREE.Vector3(fwd.z, 0, -fwd.x);
       const rear = pm.position.clone().addScaledVector(fwd, -1.9).add(new THREE.Vector3(0, 0.4, 0));
       const color = pc.surface === "grass" ? "#9b8a62" : "#e6e6e6";
