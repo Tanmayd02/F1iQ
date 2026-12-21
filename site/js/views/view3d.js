@@ -14,8 +14,8 @@ export { buildCar };
 
 const SPEEDS = [0.5, 1, 2, 5, 10, 20];
 const CAMERAS = [
-  ["tv", "TV"],
   ["chase", "Chase"],
+  ["tv", "TV"],
   ["onboard", "Onboard"],
   ["heli", "Helicopter"],
   ["overview", "Whole track"],
@@ -121,7 +121,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   let cars = [];
   let tMin = 0; let tMax = 1; let t = 0; let playing = false; let speed = 1;
   let followCode = null;
-  let cameraMode = "tv";
+  let cameraMode = "chase";
 
   const clearCars = () => { cars.forEach((c) => scene.remove(c.group)); cars = []; };
 
@@ -207,8 +207,15 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       const idx = locate(pos[0], pos[1]);
       const y = points[idx].y;
       car.group.position.set(pos[0], y + 0.08, pos[1]);
-      if (ahead) {
-        const target = Math.atan2(ahead[0] - pos[0], ahead[1] - pos[1]);
+      // Face the way the car is moving; when it is parked or crawling (grid, pit lane), face along the track.
+      const moved = ahead ? Math.hypot(ahead[0] - pos[0], ahead[1] - pos[1]) : 0;
+      let target;
+      if (moved > 0.5) target = Math.atan2(ahead[0] - pos[0], ahead[1] - pos[1]);
+      else {
+        const a = points[idx]; const b = points[(idx + 2) % points.length];
+        target = Math.atan2(b.x - a.x, b.z - a.z);
+      }
+      {
         let diff = target - car.heading;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
         car.heading += diff * (playing ? 0.35 : 1);
@@ -243,6 +250,35 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   };
 
   // ------------------------------------------------------------ camera
+  // TV camera positions: close to the track and fairly low, so hills and cars keep their depth.
+  // Each spot tries a few places and keeps the first with a clear view of its stretch of track.
+  const tvCache = new Map();
+  const sightRay = new THREE.Raycaster();
+  const blocked = (from, to) => {
+    const dir = to.clone().sub(from);
+    const dist = dir.length();
+    sightRay.set(from, dir.normalize());
+    sightRay.far = dist - 4;
+    const hits = sightRay.intersectObjects([trackGroup, terrain.mesh], true);
+    return hits.some((h) => !(h.object.material?.alphaTest > 0) && !h.object.isSprite && !h.object.isInstancedMesh);
+  };
+  const tvSpot = (spot, sp, side, inside) => {
+    if (tvCache.has(spot)) return tvCache.get(spot).clone();
+    const n = points.length;
+    const targets = [-14, 0, 14].map((o) => points[(spot + o + n) % n].clone().add(new THREE.Vector3(0, 1, 0)));
+    const options = [[30, 6], [-30, 6], [20, 5], [-20, 5], [30, 14], [-30, 14], [16, 20]];
+    let best = null;
+    for (const [dist, height] of options) {
+      const pos = sp.clone().addScaledVector(side, dist * inside).add(new THREE.Vector3(0, height, 0));
+      // Also keep clear of buildings right next to the camera
+      const crowded = Array.from({ length: 8 }, (_, k) => pos.clone().add(new THREE.Vector3(Math.cos(k * Math.PI / 4) * 14, -1, Math.sin(k * Math.PI / 4) * 14)))
+        .some((q) => blocked(pos, q.clone().addScaledVector(q.clone().sub(pos).normalize(), 4)));
+      if (!crowded && !targets.some((tp) => blocked(pos, tp))) { best = pos; break; }
+    }
+    if (!best) best = sp.clone().addScaledVector(side, 16 * inside).add(new THREE.Vector3(0, 20, 0));
+    tvCache.set(spot, best);
+    return best.clone();
+  };
   const camPos = new THREE.Vector3();
   const camLook = new THREE.Vector3();
   let firstFrame = true;
@@ -283,10 +319,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       const b0 = points[(spot - 3 + n) % n]; const b1 = points[(spot + 3) % n];
       const turn = (sp.x - b0.x) * (b1.z - sp.z) - (sp.z - b0.z) * (b1.x - sp.x);
       const inside = Math.abs(turn) > 40 ? Math.sign(turn) : -1;
-      // On the start straight, look over the pit building.
-      const nearStart = spot >= n - 34 || spot <= 8;
-      const sideDist = nearStart ? -46 : (inside < 0 && Math.abs(turn) <= 40 ? 46 : 38) * inside;
-      want = sp.clone().addScaledVector(side, sideDist).add(new THREE.Vector3(0, nearStart ? 22 : 9, 0));
+      want = tvSpot(spot, sp, side, inside);
       look = p.clone().add(new THREE.Vector3(0, 0.8, 0));
       camPos.copy(want);
     }
@@ -296,7 +329,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     camLook.lerp(look, rigid ? 1 : 1 - Math.exp(-dt * 10));
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    camera.fov = cameraMode === "tv" ? Math.max(14, Math.min(55, 900 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 50 : 55;
+    camera.fov = cameraMode === "tv" ? Math.max(24, Math.min(55, 700 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 50 : 55;
     camera.updateProjectionMatrix();
     firstFrame = false;
     for (const other of cars) {
@@ -401,7 +434,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     }
     firstFrame = true;
   });
-  target.querySelector("#exaggerate").addEventListener("change", (e) => { exaggerate = e.target.checked ? 3 : 1; buildScene(); firstFrame = true; updateCars(); });
+  target.querySelector("#exaggerate").addEventListener("change", (e) => { exaggerate = e.target.checked ? 3 : 1; buildScene(); tvCache.clear(); firstFrame = true; updateCars(); });
   scrub.addEventListener("input", () => { t = Number(scrub.value); firstFrame = true; updateCars(); drawHud(); });
   tower.addEventListener("pointerdown", (e) => {
     const row = e.target.closest(".row");

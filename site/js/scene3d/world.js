@@ -216,7 +216,7 @@ export function buildTrack(points, corners) {
     return geometry;
   };
   const armco = new THREE.MeshStandardMaterial({ map: armcoTexture(), roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide });
-  const fence = new THREE.MeshStandardMaterial({ map: fenceTexture(), alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.4 });
+  const fence = new THREE.MeshStandardMaterial({ map: fenceTexture(), alphaTest: 0.4, alphaToCoverage: true, transparent: false, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.4 });
   for (const offset of [half + 14, -half - 14]) {
     const w = new THREE.Mesh(wallGeometry(offset, -0.5, 1.1), armco);
     w.receiveShadow = true;
@@ -249,16 +249,21 @@ export function buildTrack(points, corners) {
   // Gantry over the start line
   const p0 = points[0];
   const n0 = normals[0];
-  const gantryMat = material("#22222a");
+  // Slim gantry over the start line with a light panel
+  const steel = material("#9aa3b2", { metalness: 0.7, roughness: 0.35 });
   for (const side of [-1, 1]) {
-    const post = box(0.4, 7, 0.4, gantryMat);
-    post.position.set(p0.x + n0.x * side * (half + 2), p0.y + 3.5, p0.z + n0.z * side * (half + 2));
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 7, 10), steel);
+    post.position.set(p0.x + n0.x * side * (half + 3), p0.y + 3.5, p0.z + n0.z * side * (half + 3));
     group.add(post);
   }
-  const beam = box(TRACK_WIDTH + 4.4, 0.8, 0.5, material("#e10600"));
-  beam.position.set(p0.x, p0.y + 7, p0.z);
-  beam.rotation.y = Math.atan2(n0.x, n0.z) + Math.PI / 2;
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, TRACK_WIDTH + 6, 10).rotateZ(Math.PI / 2), steel);
+  beam.position.set(p0.x, p0.y + 6.8, p0.z);
+  beam.rotation.y = Math.atan2(n0.x, n0.z) - Math.PI / 2;
   group.add(beam);
+  const panel = box(4, 0.7, 0.25, material("#14161c", { roughness: 0.4 }));
+  panel.position.set(p0.x, p0.y + 6.3, p0.z);
+  panel.rotation.y = Math.atan2(n0.x, n0.z) + Math.PI / 2;
+  group.add(panel);
   return group;
 }
 
@@ -298,7 +303,19 @@ export function buildTerrain(points, grassMap) {
   geometry.computeVertexNormals();
   const uv = geometry.attributes.uv;
   for (let i = 0; i < uv.count; i += 1) uv.setXY(i, pos.getX(i) / 30, pos.getZ(i) / 30);
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#3d7a2c", map: grassMap, roughness: 1, side: THREE.DoubleSide }));
+  // Patchy grass: several greens and a few dry patches so the ground has texture from far away
+  const colors = new Float32Array(pos.count * 3);
+  const c = new THREE.Color(); const lush = new THREE.Color("#3b7330"); const light = new THREE.Color("#5b8f3f"); const dry = new THREE.Color("#8c9a52");
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i); const z = pos.getZ(i);
+    const n1 = Math.sin(x / 37 + Math.cos(z / 53)) * 0.5 + 0.5;
+    const n2 = Math.sin(z / 29 - x / 71) * 0.5 + 0.5;
+    c.copy(lush).lerp(light, n1 * 0.8);
+    if (n2 > 0.86) c.lerp(dry, (n2 - 0.86) * 4);
+    colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+  }
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#ffffff", vertexColors: true, map: grassMap, roughness: 1, side: THREE.DoubleSide }));
   mesh.receiveShadow = true;
   return { mesh, heightAt };
 }
