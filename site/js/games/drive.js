@@ -13,6 +13,7 @@ import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
 
 const PACE = { easy: 0.9, normal: 0.95, hard: 1.0 };
+const INTRO = 8; // seconds of circuit flyover before the start
 const GEARS = [0, 85, 120, 155, 190, 228, 265, 300, 400]; // km/h at the top of each gear
 
 function racesWithLaps(index) {
@@ -60,7 +61,54 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     const spa = races.find((r) => /Belgian/.test(r.name)) || races[0];
     ({ season, round } = spa);
   }
-  target.innerHTML = '<div class="loading">Loading the track…</div>';
+  const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: "" };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem("f1iq-drive") || "{}")); } catch { /* ignore */ }
+  const saveSettings = () => localStorage.setItem("f1iq-drive", JSON.stringify(settings));
+  const raceName = races.find((r) => r.season === season && r.round === round)?.name || "Grand Prix";
+
+  // The game screen, with a loading screen until the world is built
+  target.innerHTML = `
+    <div class="panel drive-game">
+      <div class="stage3d drive-stage" id="stage">
+        <canvas id="gl"></canvas>
+        <div class="d-tower" id="tower"></div>
+        <div class="d-timer"><div class="d-timer-head"><span>LAP</span><b id="lapno">1/${settings.laps}</b></div><b class="d-timer-now" id="laptime">0:00.000</b><div class="d-timer-row"><span>LAST</span><b id="lastlap">–</b></div><div class="d-timer-row best"><span>BEST</span><b id="bestlap">–</b></div></div>
+        <canvas class="d-map" id="map" width="240" height="240"></canvas>
+        <div class="d-dials"><canvas id="gauge" width="560" height="200"></canvas></div>
+        <div class="d-banner" id="banner"><small>Round ${round} · ${season}</small><b>${esc(raceName)}</b></div>
+        <div class="d-lights" id="lights">${"<i></i>".repeat(5)}</div>
+        <div class="g-msg" id="msg"></div>
+        <div class="g-steer">
+          <button class="pedal steer" id="left" aria-label="Steer left">◀</button>
+          <button class="pedal steer" id="right" aria-label="Steer right">▶</button>
+        </div>
+        <div class="g-pedals">
+          <button class="pedal brake" id="brake">BRAKE</button>
+          <button class="pedal throttle" id="throttle">GAS</button>
+        </div>
+        <div class="d-skip" id="skip">Tap or press Enter to skip</div>
+        <div class="g-overlay d-menu" id="overlay"></div>
+        <div class="d-loading" id="loading">
+          <div class="d-loading-brand">RACE THE FIELD</div>
+          <div class="d-loading-track">${esc(raceName)} · ${season}</div>
+          <div class="d-loading-bar"><i id="loadbar"></i></div>
+          <div class="d-loading-row"><span id="loadstep">Loading lap data</span><b id="loadpct">0%</b></div>
+          <p class="d-loading-tip">Tip: a lap only counts if you stay inside the barriers. Brake in a straight line, then turn in.</p>
+        </div>
+        <div class="stage-tools ghost-tools"><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button><button class="tool" id="t-menu" title="Menu">☰</button></div>
+      </div>
+      <div id="garage"></div>
+      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
+    </div>`;
+  const stage = target.querySelector("#stage");
+  const loadbar = target.querySelector("#loadbar");
+  const progressTo = async (pct, text) => {
+    loadbar.style.width = `${pct}%`;
+    target.querySelector("#loadpct").textContent = `${pct}%`;
+    target.querySelector("#loadstep").textContent = text;
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  };
   const p = pad2(round);
   const [race, track3d, quali, makeCar] = await Promise.all([
     load(`${season}/${p}/race.json`),
@@ -75,60 +123,13 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     target.innerHTML = '<div class="empty">This race has no lap data for the game. Pick another one.</div>';
     return;
   }
-  const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const name = (c) => race.drivers?.[c]?.name || c;
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: order[0] };
-  try { Object.assign(settings, JSON.parse(localStorage.getItem("f1iq-drive") || "{}")); } catch { /* ignore */ }
   if (!laps[settings.team]) settings.team = order[0];
-  const saveSettings = () => localStorage.setItem("f1iq-drive", JSON.stringify(settings));
-
-  target.innerHTML = `
-    <div class="panel drive-game">
-      <div class="controls">
-        <label>Track <select id="race">${races.map((r) => `<option value="${r.season}/${r.round}" ${r.season === season && r.round === round ? "selected" : ""}>${r.season} ${esc(r.name)}</option>`).join("")}</select></label>
-        <label>Your team <select id="team">${order.map((c) => `<option value="${c}" ${c === settings.team ? "selected" : ""}>${esc(race.drivers?.[c]?.team || c)} (${c})</option>`).join("")}</select></label>
-        <label>Laps <select id="laps">${[1, 3, 5, 10].map((n) => `<option ${n === settings.laps ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        <label>Rivals <select id="level">${Object.keys(PACE).map((k) => `<option value="${k}" ${k === settings.level ? "selected" : ""}>${k[0].toUpperCase() + k.slice(1)}</option>`).join("")}</select></label>
-        <label>Start <select id="grid"><option value="back" ${settings.grid === "back" ? "selected" : ""}>From the back</option><option value="middle" ${settings.grid === "middle" ? "selected" : ""}>Mid-field</option><option value="pole" ${settings.grid === "pole" ? "selected" : ""}>Pole position</option></select></label>
-        <label>Cars <select id="cars">${[6, 10, 20].map((n) => `<option ${n === settings.cars ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        <div class="toggle" id="assist"><button data-a="1" class="${settings.assist ? "active" : ""}">Driving aids on</button><button data-a="0" class="${settings.assist ? "" : "active"}">Aids off</button></div>
-      </div>
-      <div class="stage3d drive-stage" id="stage">
-        <canvas id="gl"></canvas>
-        <div class="d-tower" id="tower"></div>
-        <div class="d-top"><div><span>LAP</span><b id="lapno">1/${settings.laps}</b></div><div><span>TIME</span><b id="laptime">0:00.000</b></div><div class="d-bestlap"><span>BEST</span><b id="bestlap">–</b></div></div>
-        <canvas class="d-map" id="map" width="240" height="240"></canvas>
-        <div class="d-gauge"><canvas id="gauge" width="300" height="300"></canvas></div>
-        <div class="d-lights" id="lights">${"<i></i>".repeat(5)}</div>
-        <div class="g-msg" id="msg"></div>
-        <div class="g-steer">
-          <button class="pedal steer" id="left" aria-label="Steer left">◀</button>
-          <button class="pedal steer" id="right" aria-label="Steer right">▶</button>
-        </div>
-        <div class="g-pedals">
-          <button class="pedal brake" id="brake">BRAKE</button>
-          <button class="pedal throttle" id="throttle">GAS</button>
-        </div>
-        <div class="g-overlay" id="overlay"></div>
-        <div class="stage-tools ghost-tools"><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button></div>
-      </div>
-      <div id="garage"></div>
-      <p class="note">Race ${esc(race.name)} against the field. Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering. Grass slows you down and the barriers hurt.</p>
-    </div>`;
-  const pick = (id, key, num = false) => target.querySelector(`#${id}`).addEventListener("change", (e) => {
-    settings[key] = num ? Number(e.target.value) : e.target.value; saveSettings(); restart();
-  });
-  target.querySelector("#race").addEventListener("change", (e) => { location.hash = `#/games/drive/${e.target.value}`; });
-  pick("team", "team"); pick("laps", "laps", true); pick("level", "level"); pick("grid", "grid"); pick("cars", "cars", true);
-  target.querySelectorAll("#assist button").forEach((b) => b.addEventListener("click", () => {
-    settings.assist = b.dataset.a === "1"; saveSettings();
-    target.querySelectorAll("#assist button").forEach((x) => x.classList.toggle("active", x === b));
-  }));
   garagePanel(target.querySelector("#garage"), () => { location.reload(); });
+  await progressTo(15, "Building the circuit");
 
   // ------------------------------------------------------------ world
   const canvas = target.querySelector("#gl");
-  const stage = target.querySelector("#stage");
   const renderer = createRenderer(canvas, mobile);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 12000);
@@ -136,13 +137,16 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   const points = trackPoints(track3d, 1);
   const trackGroup = buildTrack(points, track3d.corners);
   scene.add(trackGroup);
+  await progressTo(35, "Shaping the hills");
   const grassMap = canvasTexture(256, (ctx, size) => {
     noise(ctx, size, "#ffffff", 90, 12000);
     for (let i = 0; i < size; i += 32) { ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(0, i, size, 16); }
   });
   const terrain = buildTerrain(points, grassMap);
   scene.add(terrain.mesh);
-  scene.add(buildTrees(points, terrain.heightAt, mobile ? 350 : 1100));
+  await progressTo(50, "Planting trees");
+  scene.add(buildTrees(points, terrain.heightAt, mobile ? 550 : 1800));
+  await progressTo(62, "Filling the grandstands");
   decorate(trackGroup, points, track3d.corners, { mobile });
   const center = new THREE.Vector3();
   points.forEach((q) => center.add(q)); center.divideScalar(points.length);
@@ -151,6 +155,7 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   scene.fog.near = radius * 1.2; scene.fog.far = Math.max(radius * 6, radius + 3600);
   const groundY = Math.min(...points.map((q) => q.y));
   scene.add(buildHorizon(center, radius, groundY));
+  await progressTo(72, "Painting the sky");
 
   // Clouds
   const cloudMat = new THREE.SpriteMaterial({ map: cloudTexture(), transparent: true, depthWrite: false, fog: false, opacity: 0.9 });
@@ -202,9 +207,55 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   const road = prepareTrack(track3d, ref);
   const scheme = (code) => livery(race.drivers?.[code]?.team || "", race.drivers?.[code]?.color || "#888");
 
+  // Sharper tarmac, kerbs and grass at low viewing angles
+  const aniso = Math.min(mobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+  scene.traverse((o) => {
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of mats) if (m.map) { m.map.anisotropy = aniso; m.map.needsUpdate = true; }
+  });
+
+  // Start-light gantry just ahead of the grid: five pods of red lights facing the cars
+  const start = road.posAt(4);
+  const old = trackGroup.userData.gantry || [];
+  if (old.length && Math.hypot(old[3].position.x - start.x, old[3].position.z - start.z) < 60) old.forEach((m) => trackGroup.remove(m));
+  const gantry = new THREE.Group();
+  gantry.position.set(start.x, start.y, start.z);
+  gantry.rotation.y = start.heading;
+  const steel = new THREE.MeshStandardMaterial({ color: "#9aa3b2", metalness: 0.7, roughness: 0.35 });
+  for (const side of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 7.4, 12), steel);
+    post.position.set(side * 9.8, 3.7, 0);
+    gantry.add(post);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(20, 0.5, 0.5), steel);
+  beam.position.y = 7.2; gantry.add(beam);
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.5, 0.45), new THREE.MeshStandardMaterial({ color: "#111318", roughness: 0.4 }));
+  housing.position.set(0, 6.3, -0.1); gantry.add(housing);
+  const lightOff = new THREE.MeshStandardMaterial({ color: "#2a0a0a", roughness: 0.3 });
+  const lightOn = new THREE.MeshStandardMaterial({ color: "#ff2020", emissive: "#ff1010", emissiveIntensity: 3, roughness: 0.3 });
+  const pods = [];
+  for (let k = 0; k < 5; k += 1) {
+    const pod = [];
+    for (const dy of [0.32, -0.32]) {
+      const bulb = new THREE.Mesh(new THREE.CircleGeometry(0.26, 18), lightOff);
+      bulb.position.set(-2.2 + k * 1.1, 6.3 + dy, -0.34);
+      bulb.rotation.y = Math.PI; // face the grid
+      gantry.add(bulb); pod.push(bulb);
+    }
+    pods.push(pod);
+  }
+  scene.add(gantry);
+  const hudLights = [...target.querySelectorAll("#lights i")];
+  const setLights = (count) => {
+    pods.forEach((pod, k) => pod.forEach((b) => { b.material = k < count ? lightOn : lightOff; }));
+    hudLights.forEach((el, k) => el.classList.toggle("on", k < count));
+  };
+  await progressTo(85, `Bringing ${Math.min(order.length, settings.cars)} cars to the grid`);
+
   // ------------------------------------------------------------ race state
   let player; let rivals = []; let carObjects = [];
-  let phase = "ready"; // ready, lights, run, done
+  let phase = "ready"; // ready (menu), intro (flyover), lights, run, done
+  let introT = 0; let throttleLevel = 0; let lastLap = null;
   let lightsT = 0; let goAt = 0; let raceT = 0;
   let lapStartT = 0; let bestLap = null; const lapTimes = [];
   let lastMsg = 0; let finishOrder = [];
@@ -217,7 +268,8 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   const els = {
     lapno: target.querySelector("#lapno"), laptime: target.querySelector("#laptime"), bestlap: target.querySelector("#bestlap"),
     tower: target.querySelector("#tower"), msg: target.querySelector("#msg"), overlay: target.querySelector("#overlay"),
-    lights: target.querySelector("#lights"), gauge: target.querySelector("#gauge"), map: target.querySelector("#map"),
+    lastlap: target.querySelector("#lastlap"), banner: target.querySelector("#banner"), skip: target.querySelector("#skip"),
+    gauge: target.querySelector("#gauge"), map: target.querySelector("#map"),
   };
   const say = (text) => { els.msg.textContent = text; els.msg.classList.add("show"); lastMsg = performance.now(); };
 
@@ -267,36 +319,88 @@ export async function renderDrive({ target, args, index, isCurrent }) {
       const startD = slotAlong(k) * (L / road.length);
       return { code, lap, L, d: startD, hint: -1, off: 0, tag, v: 0, lane: slotLane(k), laneTarget: 0, pace: pace * (0.985 + Math.random() * 0.02), react: 0.15 + Math.random() * 0.35, model, finished: null };
     });
-    phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null;
-    els.bestlap.textContent = "–";
-    els.lights.className = "d-lights";
-    els.lights.querySelectorAll("i").forEach((i) => i.classList.remove("on"));
+    phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null;
+    els.bestlap.textContent = "–"; els.lastlap.textContent = "–";
+    target.querySelector("#lapno").textContent = `1/${settings.laps}`;
+    setLights(0);
     drawMapBase();
     placeAll(0);
-    overlayReady();
+    showMenu("main");
   };
   const restart = () => setup();
 
   const rivalProgress = (r) => (r.d / r.L) * road.length;
   const playerProgress = () => progress(player.car, road);
 
-  const overlayReady = () => {
+  const summary = () => `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals · aids ${settings.assist ? "on" : "off"}`;
+  const option = (id, label, values, current) => `<label>${label}<select id="${id}">${values.map(([v, t]) => `<option value="${v}" ${String(v) === String(current) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+  const showMenu = (view) => {
+    phase = "ready";
+    stage.classList.add("menu-open");
     const b = best(`drive-${season}-${round}`);
-    els.overlay.innerHTML = `
-      <div class="g-card">
-        <h2>${esc(race.name)}</h2>
-        <p>${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals</p>
-        ${b ? `<p class="muted">Your best here: ${esc(b.label)}</p>` : ""}
-        <button class="btn primary big" id="startbtn">Start the race</button>
-        <p class="muted small">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : "↑ gas, ↓ brake, ← → steer. 🎥 changes the camera."}</p>
-      </div>`;
+    let html = "";
+    if (view === "circuits") {
+      html = `
+        <div class="d-menu-card wide">
+          <div class="d-menu-tag">Choose a circuit</div>
+          <div class="d-circuits">${races.slice().reverse().map((r) => `<button class="d-circuit ${r.season === season && r.round === round ? "on" : ""}" data-go="${r.season}/${r.round}"><small>${r.season} · R${r.round}</small>${esc(r.name.replace(" Grand Prix", ""))}</button>`).join("")}</div>
+          <button class="d-menu-link" data-view="main">← Back</button>
+        </div>`;
+    } else if (view === "settings") {
+      html = `
+        <div class="d-menu-card">
+          <div class="d-menu-tag">Settings</div>
+          <div class="d-settings">
+            ${option("s-team", "Your team", order.map((c) => [c, `${race.drivers?.[c]?.team || c} (${c})`]), settings.team)}
+            ${option("s-laps", "Laps", [1, 3, 5, 10].map((n) => [n, String(n)]), settings.laps)}
+            ${option("s-level", "Rivals", Object.keys(PACE).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), settings.level)}
+            ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
+            ${option("s-cars", "Cars", [6, 10, 20].map((n) => [n, String(n)]), settings.cars)}
+            ${option("s-assist", "Driving aids", [["1", "On (brakes for corners)"], ["0", "Off"]], settings.assist ? "1" : "0")}
+          </div>
+          <button class="d-menu-btn primary" data-view="apply">Save</button>
+          <button class="d-menu-link" data-view="main">← Back</button>
+        </div>`;
+    } else {
+      html = `
+        <div class="d-menu-card">
+          <div class="d-menu-tag">Ready to race?</div>
+          <h2>${esc(race.name)}</h2>
+          <p class="d-menu-sub">${esc(summary())}</p>
+          ${b ? `<p class="d-menu-sub">Your best here: ${esc(b.label)}</p>` : ""}
+          <button class="d-menu-btn primary" id="startbtn">Start the race</button>
+          <button class="d-menu-btn" data-view="circuits">Choose a circuit</button>
+          <button class="d-menu-btn" data-view="settings">Settings</button>
+          <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : "↑ gas · ↓ brake · ← → steer · 🎥 camera · Enter to start"}</p>
+        </div>`;
+    }
+    els.overlay.innerHTML = html;
     els.overlay.classList.add("show");
-    els.overlay.querySelector("#startbtn").addEventListener("click", () => {
-      els.overlay.classList.remove("show");
-      phase = "lights"; lightsT = 0; goAt = 5 + 0.3 + Math.random() * 1.2;
-      els.lights.classList.add("show");
-    });
+    els.overlay.querySelector("#startbtn")?.addEventListener("click", startIntro);
+    els.overlay.querySelectorAll("[data-go]").forEach((btn) => btn.addEventListener("click", () => { location.hash = `#/games/drive/${btn.dataset.go}`; }));
+    els.overlay.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", () => {
+      if (btn.dataset.view === "apply") {
+        const v = (id) => els.overlay.querySelector(`#${id}`).value;
+        Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1" });
+        saveSettings(); setup(); return;
+      }
+      showMenu(btn.dataset.view);
+    }));
   };
+  const startIntro = () => {
+    els.overlay.classList.remove("show");
+    stage.classList.remove("menu-open");
+    phase = "intro"; introT = 0;
+    els.banner.classList.add("show"); els.skip.classList.add("show");
+  };
+  const startLights = () => {
+    phase = "lights"; lightsT = 0; goAt = 5 + 0.4 + Math.random() * 1.4;
+    target.querySelector("#lights").classList.add("show");
+    els.banner.classList.remove("show"); els.skip.classList.remove("show");
+  };
+  const skipIntro = () => { if (phase === "intro") startLights(); };
+  stage.addEventListener("pointerdown", (e) => { if (!e.target.closest("button, select, .d-menu-card")) skipIntro(); });
+  target.querySelector("#t-menu").addEventListener("click", (e) => { e.stopPropagation(); setup(); });
 
   const finishRace = () => {
     phase = "done";
@@ -325,6 +429,10 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   // ------------------------------------------------------------ controls
   const keys = { ArrowUp: "throttle", KeyW: "throttle", ArrowDown: "brake", KeyS: "brake", Space: "brake", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
   const onKey = (down) => (e) => {
+    if (down && e.code === "Enter" && document.activeElement?.tagName !== "SELECT") {
+      if (phase === "intro") { skipIntro(); return; }
+      if (phase === "ready" && els.overlay.querySelector("#startbtn")) { startIntro(); return; }
+    }
     const k = keys[e.code];
     if (!k || document.activeElement?.tagName === "SELECT") return;
     e.preventDefault();
@@ -376,26 +484,38 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   };
   const gauge = els.gauge.getContext("2d");
   const drawGauge = () => {
+    const g = gauge;
     const kmh = player.car.v * 3.6;
     const { gear, rpm } = gearFor(kmh);
-    const g = gauge; const W = 300; const cx = 150; const cy = 150;
-    g.clearRect(0, 0, W, W);
-    g.fillStyle = "rgba(8,14,32,.72)"; g.beginPath(); g.arc(cx, cy, 140, 0, Math.PI * 2); g.fill();
-    const a0 = Math.PI * 0.75; const a1 = Math.PI * 2.25;
-    g.lineCap = "round"; g.lineWidth = 16;
-    g.strokeStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.arc(cx, cy, 118, a0, a1); g.stroke();
-    const f = Math.min(1, (rpm - 9000) / 3500);
-    const grad = g.createLinearGradient(30, 0, 270, 0);
-    grad.addColorStop(0, "#2fd17a"); grad.addColorStop(0.6, "#3d7bff"); grad.addColorStop(0.85, "#8b5cf6"); grad.addColorStop(1, "#ff3b3b");
-    g.strokeStyle = grad; g.beginPath(); g.arc(cx, cy, 118, a0, a0 + (a1 - a0) * f); g.stroke();
-    // throttle and brake arcs
-    g.lineWidth = 8;
-    g.strokeStyle = "rgba(47,209,122,.9)"; g.beginPath(); g.arc(cx, cy, 96, Math.PI * 0.8, Math.PI * 0.8 + (input.throttle && !player.car.braking ? 0.55 : 0.02)); g.stroke();
-    g.strokeStyle = "rgba(255,59,59,.9)"; g.beginPath(); g.arc(cx, cy, 96, Math.PI * 0.2, Math.PI * 0.2 - (player.car.braking ? 0.55 : 0.02), true); g.stroke();
-    g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
-    g.font = "900 78px system-ui, sans-serif"; g.fillText(String(Math.round(kmh)), cx, cy - 4);
-    g.font = "700 20px system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.7)"; g.fillText("KM/H", cx, cy + 46);
-    g.font = "900 40px system-ui, sans-serif"; g.fillStyle = f > 0.92 ? "#ff3b3b" : "#ffd400"; g.fillText(player.car.v < 0.5 && phase !== "run" ? "N" : String(gear), cx, cy + 96);
+    const braking = player.car.braking;
+    g.clearRect(0, 0, 560, 200);
+    const dial = (cx, frac, colors, big, small, label) => {
+      const cy = 100; const r = 78;
+      g.fillStyle = "rgba(8,14,32,.78)"; g.beginPath(); g.arc(cx, cy, 96, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "rgba(255,255,255,.14)"; g.lineWidth = 2; g.stroke();
+      const a0 = Math.PI * 0.75; const a1 = Math.PI * 2.25;
+      g.lineCap = "round"; g.lineWidth = 13;
+      g.strokeStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.arc(cx, cy, r, a0, a1); g.stroke();
+      if (frac > 0.005) {
+        const grad = g.createLinearGradient(cx - r, 0, cx + r, 0);
+        colors.forEach((c, i) => grad.addColorStop(i / (colors.length - 1), c));
+        g.strokeStyle = grad; g.beginPath(); g.arc(cx, cy, r, a0, a0 + (a1 - a0) * Math.min(1, frac)); g.stroke();
+      }
+      g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.font = "800 46px system-ui, sans-serif"; g.fillText(big, cx, cy - 4);
+      g.font = "700 15px system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.65)"; g.fillText(label, cx, cy + 32);
+      if (small) { g.font = "700 14px ui-monospace, Menlo, monospace"; g.fillStyle = "rgba(255,255,255,.8)"; g.fillText(small, cx, cy + 66); }
+    };
+    dial(100, braking ? 1 : throttleLevel, braking ? ["#ff3b3b", "#ff7a3b"] : ["#2fd17a", "#c6f432", "#ffd400"], braking ? "BRK" : `${Math.round(throttleLevel * 100)}%`, "", braking ? "BRAKE" : "THROTTLE");
+    dial(460, (rpm - 9000) / 3500, ["#3d7bff", "#8b5cf6", "#ff3b3b"], String(Math.round(kmh)), `${Math.round(rpm)} RPM`, "KM/H");
+    // Gear in the middle
+    g.fillStyle = "rgba(8,14,32,.85)";
+    g.beginPath(); g.roundRect(222, 38, 116, 124, 18); g.fill();
+    g.strokeStyle = rpm > 12100 ? "#ff3b3b" : "rgba(255,255,255,.18)"; g.lineWidth = 3; g.stroke();
+    g.fillStyle = rpm > 12100 ? "#ff3b3b" : "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = "900 82px system-ui, sans-serif";
+    g.fillText(player.car.v < 0.5 && phase !== "run" ? "N" : String(gear), 280, 94);
+    g.font = "700 14px system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.6)"; g.fillText("GEAR", 280, 146);
   };
   const drawTower = (rows) => {
     const me = rows.indexOf(player);
@@ -500,12 +620,15 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     if (phase === "lights") {
       lightsT += dt;
       const on = Math.min(5, Math.floor(lightsT));
-      els.lights.querySelectorAll("i").forEach((el, i) => el.classList.toggle("on", i < on && lightsT < goAt));
+      setLights(lightsT < goAt ? on : 0);
       if (lightsT >= goAt) {
         phase = "run"; raceT = 0; lapStartT = 0;
-        say("GO GO GO!");
-        setTimeout(() => els.lights.classList.remove("show"), 900);
+        say("Lights out!");
+        setTimeout(() => target.querySelector("#lights").classList.remove("show"), 1200);
       }
+    } else if (phase === "intro") {
+      introT += dt;
+      if (introT > INTRO) startLights();
     } else if (phase === "run" || phase === "done") {
       raceT += dt;
       const sub = 3;
@@ -518,7 +641,7 @@ export async function renderDrive({ target, args, index, isCurrent }) {
         if (ev.includes("lap") && phase === "run") {
           if (pc.lap >= 1) {
             const lt = raceT - lapStartT;
-            lapTimes.push(lt);
+            lapTimes.push(lt); lastLap = lt; els.lastlap.textContent = lapTime(lt);
             if (!bestLap || lt < bestLap) { bestLap = lt; els.bestlap.textContent = lapTime(lt); if (pc.lap > 1) say("Fastest lap!"); }
           }
           if (pc.lap >= 1) lapStartT = raceT;
@@ -550,8 +673,23 @@ export async function renderDrive({ target, args, index, isCurrent }) {
     // Camera
     const pos = pm.position;
     const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
-    let want; let look; let fov = 56 + Math.min(18, pc.v / 5.5); let rigid = phase === "ready" || phase === "lights";
-    if (camMode === "cockpit") {
+    let want; let look; let fov = 58 + Math.min(16, pc.v / 6); let rigid = phase === "ready" || phase === "lights";
+    if (phase === "intro") {
+      // Flyover: sweep round the circuit from high up, then dive in behind your car
+      const k = Math.min(1, introT / INTRO);
+      const orbit = (t) => {
+        const a = start.heading + Math.PI * 0.75 + t * 1.6;
+        return new THREE.Vector3(center.x + Math.sin(a) * radius * 0.8, center.y + radius * 0.2 + 45, center.z + Math.cos(a) * radius * 0.8);
+      };
+      const chase = pos.clone().addScaledVector(fwd, -6).add(new THREE.Vector3(0, 1.55, 0));
+      if (k < 0.65) { want = orbit(k / 0.65); look = center.clone(); fov = 50; } else {
+        const e = (k - 0.65) / 0.35; const ease = e * e * (3 - 2 * e);
+        want = orbit(1).lerp(chase, ease);
+        look = center.clone().lerp(pos.clone().addScaledVector(fwd, 14).add(new THREE.Vector3(0, 0.9, 0)), ease);
+        fov = 50 + 8 * ease;
+      }
+      rigid = true;
+    } else if (camMode === "cockpit") {
       want = pos.clone().addScaledVector(fwd, -0.4).add(new THREE.Vector3(0, 1.05, 0));
       look = pos.clone().addScaledVector(fwd, 30).add(new THREE.Vector3(0, 0.7, 0));
       fov = 72; rigid = true;
@@ -567,8 +705,8 @@ export async function renderDrive({ target, args, index, isCurrent }) {
       look = pos.clone().addScaledVector(fwd, 16);
       fov = 55;
     } else {
-      want = pos.clone().addScaledVector(fwd, -7.2).add(new THREE.Vector3(0, 2.0, 0)).addScaledVector(left, -steerValue * 0.5);
-      look = pos.clone().addScaledVector(fwd, 12).add(new THREE.Vector3(0, 0.9, 0));
+      want = pos.clone().addScaledVector(fwd, -6).add(new THREE.Vector3(0, 1.55, 0)).addScaledVector(left, -steerValue * 0.45);
+      look = pos.clone().addScaledVector(fwd, 14).add(new THREE.Vector3(0, 0.9, 0));
     }
     camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 10));
     camera.position.copy(camPos);
@@ -585,6 +723,8 @@ export async function renderDrive({ target, args, index, isCurrent }) {
 
     // HUD
     hudTick -= dt;
+    throttleLevel += Math.max(-dt * 5, Math.min(dt * 5, (input.throttle && !player.car.braking && phase === "run" ? 1 : 0) - throttleLevel));
+    stage.classList.toggle("cinematic", phase === "intro" || phase === "ready");
     drawGauge();
     if (hudTick <= 0) {
       hudTick = 0.2;
@@ -609,6 +749,10 @@ export async function renderDrive({ target, args, index, isCurrent }) {
   });
   resize();
   setup();
+  renderer.compile(scene, camera);
+  await progressTo(100, "Ready");
+  if (!isCurrent()) return;
+  target.querySelector("#loading").classList.add("done");
   camPos.copy(player.model.position).add(new THREE.Vector3(0, 3, 0));
   frame = requestAnimationFrame(tick);
   onResize(resize);

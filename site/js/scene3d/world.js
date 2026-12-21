@@ -264,6 +264,7 @@ export function buildTrack(points, corners) {
   panel.position.set(p0.x, p0.y + 6.3, p0.z);
   panel.rotation.y = Math.atan2(n0.x, n0.z) + Math.PI / 2;
   group.add(panel);
+  group.userData.gantry = [...group.children.slice(-4)];
   return group;
 }
 
