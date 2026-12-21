@@ -217,7 +217,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const scheme = (code) => livery(race.drivers?.[code]?.team || "", race.drivers?.[code]?.color || "#888");
 
   // Sharper tarmac, kerbs and grass at low viewing angles
-  const aniso = Math.min(mobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+  const aniso = renderer.capabilities.getMaxAnisotropy();
   scene.traverse((o) => {
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
     for (const m of mats) if (m.map) { m.map.anisotropy = aniso; m.map.needsUpdate = true; }
@@ -307,6 +307,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     // In qualifying you start from the pit exit side, 350 m before the line.
     const slotAlong = (k) => (quali ? -350 : -(6 + k * 8));
     const slotLane = (k) => (quali ? 0 : k % 2 === 0 ? 2.4 : -2.4);
+    const laneOf = (k) => (k % 2 === 0 ? 2.4 : -2.4);
     // Player
     const pCar = newCar(road, slotAlong(playerSlot), slotLane(playerSlot), 0);
     const pModel = makeCar(scheme(settings.team), "#e10600", { number: race.drivers?.[settings.team]?.number }, true);
@@ -319,7 +320,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const k = i >= playerSlot ? i + 1 : i;
       const lap = laps[code];
       const L = lap.d[lap.d.length - 1];
-      const model = makeCar(scheme(code), "#e8e8e8", { number: race.drivers?.[code]?.number, lod: mobile ? "low" : "high" }, false);
+      const model = makeCar(scheme(code), "#e8e8e8", { number: race.drivers?.[code]?.number, lod: "high" }, false);
       if (quali) {
         // The ghost: see-through, casts no shadow
         model.traverse((m) => {
@@ -335,7 +336,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       scene.add(model); carObjects.push(model);
       // Start position: the same distance behind the line as the grid slot
       const startD = slotAlong(k) * (L / road.length);
-      return { code, lap, L, d: startD, hint: -1, off: 0, tag, v: 0, lane: slotLane(k), laneTarget: 0, pace: pace * (0.985 + Math.random() * 0.02), react: 0.15 + Math.random() * 0.35, model, finished: null };
+      return { code, lap, L, d: startD, hint: -1, off: 0, tag, home: [-1.2, 1.2][k % 2], v: 0, lane: laneOf(k), laneTarget: laneOf(k), pace: pace * (0.985 + Math.random() * 0.02), react: 0.15 + Math.random() * 0.35, model, finished: null };
     });
     if (quali) { rivals[0].d = 0; rivals[0].ghostT = laps[settings.ghost].t.map((t) => t - laps[settings.ghost].t[0]); }
     phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null; flyingFrom = null;
@@ -585,10 +586,20 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     player.model.rotation.y = pc.heading + pc.slip * 0.25 * Math.sign(pc.yawRate);
     if (player.model.userData.wheels) player.model.userData.wheels.forEach((w) => { w.rotation.x += (pc.v * dt) / 0.36; });
     for (const r of rivals) {
-      const p = rivalPos(r.lap, r.d, r.lane);
-      const w = road.locate(p.x, p.z, r.hint);
-      r.hint = w.index; r.off = w.offset;
-      r.model.position.set(p.x, w.y + 0.08, p.z);
+      let p;
+      if (quali) {
+        // The ghost follows the real driver's own line exactly
+        p = rivalPos(r.lap, r.d, 0);
+        const w = road.locate(p.x, p.z, r.hint);
+        r.hint = w.index; p.y = w.y;
+      } else {
+        // Race cars drive in lanes across the track, so they can never overlap.
+        p = road.posAt(rivalProgress(r), r.lane);
+        const q = road.posAt(rivalProgress(r) + 3, r.lane);
+        p.heading = Math.atan2(q.x - p.x, q.z - p.z);
+        r.off = r.lane;
+      }
+      r.model.position.set(p.x, p.y + 0.08, p.z);
       r.model.rotation.y = p.heading;
       const dist = Math.hypot(p.x - pc.x, p.z - pc.z);
       r.tag.visible = dist > 9 && dist < 140;
@@ -606,29 +617,49 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       g.model.visible = flyingFrom != null && Math.hypot(g.model.position.x - player.car.x, g.model.position.z - player.car.z) > 4;
       return;
     }
-    const sorted = rivals.slice().sort((a, b) => rivalProgress(b) - rivalProgress(a));
     const pProg = playerProgress();
     const pLane = road.locate(player.car.x, player.car.z, player.car.hint).offset;
+    const CAR = 5.8; const WIDE = 2.3; const LANES = [-3.6, -1.2, 1.2, 3.6];
+    const cars = () => [...rivals.map((o) => ({ ref: o, prog: rivalProgress(o), v: o.v, lane: o.lane })), { ref: player, prog: pProg, v: player.car.v, lane: pLane }];
     for (const r of rivals) {
       if (raceT < r.react) continue;
       const dd = ((r.d % r.L) + r.L) % r.L;
       let target = (interp(r.lap.d, r.lap.speed, dd) / 3.6) * r.pace;
-      // Don't drive through the car ahead: follow it, and pull out to pass.
       const myProg = rivalProgress(r);
-      const ahead = [...sorted.filter((o) => o !== r).map((o) => ({ prog: rivalProgress(o), v: o.v, lane: o.off })), { prog: pProg, v: player.car.v, lane: pLane }]
-        .filter((o) => o.prog > myProg && o.prog - myProg < 14 && Math.abs(o.lane - r.off) < 2.2)
-        .sort((a, b) => a.prog - b.prog)[0];
+      const all = cars().filter((o) => o.ref !== r);
+      const blocking = (lane, from, to) => all.find((o) => Math.abs(o.lane - lane) < WIDE && o.prog - myProg > from && o.prog - myProg < to);
+      // Follow the car in front in my lane...
+      const ahead = all.filter((o) => Math.abs(o.lane - r.lane) < WIDE && o.prog > myProg && o.prog - myProg < 18).sort((x, y) => x.prog - y.prog)[0];
       if (ahead) {
-        target = Math.min(target, ahead.v + (ahead.prog - myProg - 7) * 0.8);
-        if (r.laneTarget === 0) r.laneTarget = ahead.lane > r.off ? -3 : 3;
-      } else if (Math.random() < dt * 0.5) r.laneTarget = 0;
-      r.lane += Math.max(-dt * 2.5, Math.min(dt * 2.5, r.laneTarget - r.lane));
+        target = Math.min(target, ahead.v + (ahead.prog - myProg - CAR - 2) * 1.2);
+        // ...and pull out to pass when the lane beside is clear.
+        if (r.lane === r.laneTarget && r.v > ahead.v - 1) {
+          const free = LANES.filter((l) => Math.abs(l - r.lane) > 1.5 && Math.abs(l - r.lane) < 5 && !blocking(l, -CAR - 3, 16)).sort((x, y) => Math.abs(x - r.lane) - Math.abs(y - r.lane))[0];
+          if (free != null) r.laneTarget = free;
+        }
+      } else if (r.lane === r.laneTarget && Math.abs(r.lane - r.home) > 0.1 && !blocking(r.home, -CAR - 3, 14) && Math.random() < dt * 0.4) r.laneTarget = r.home;
+      // Abort a move into a lane that has filled up beside me
+      if (r.laneTarget !== r.lane && blocking(r.laneTarget, -CAR - 1, CAR + 1)) r.laneTarget = r.lane;
+      r.lane += Math.max(-dt * 2.2, Math.min(dt * 2.2, r.laneTarget - r.lane));
       const a = r.v < target ? accel(r.v, { throttle: true }) : -32;
       r.v = Math.max(0, r.v + a * dt);
       if (a < 0) r.v = Math.max(r.v, target);
       else r.v = Math.min(r.v, Math.max(target, 0));
       r.d += r.v * dt;
       if (!r.finished && r.d >= settings.laps * r.L) { r.finished = raceT; finishOrder.push(r); }
+    }
+    // Last safety net: no two rivals may overlap. The one behind drops back.
+    const order2 = rivals.slice().sort((x, y) => rivalProgress(y) - rivalProgress(x));
+    for (let i = 1; i < order2.length; i += 1) {
+      const r = order2[i];
+      for (let j = 0; j < i; j += 1) {
+        const o = order2[j];
+        const gap = rivalProgress(o) - rivalProgress(r);
+        if (gap < CAR && Math.abs(o.lane - r.lane) < WIDE - 0.2) {
+          r.d -= (CAR - gap) * (r.L / road.length);
+          r.v = Math.min(r.v, o.v);
+        }
+      }
     }
   };
 

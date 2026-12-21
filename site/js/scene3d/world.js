@@ -276,14 +276,29 @@ export function buildTerrain(points, grassMap) {
   const margin = Math.max(maxX - minX, maxZ - minZ) * 0.6 + 400;
   minX -= margin; maxX += margin; minZ -= margin; maxZ += margin;
   const minY = Math.min(...points.map((p) => p.y));
+  // Grid of every track point, to find the track near any spot precisely.
+  const cell = 40; const grid = new Map();
+  points.forEach((p) => { const k = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); });
   const heightAt = (x, z) => {
-    let wsum = 0; let hsum = 0; let nearest = Infinity; let nearestY = 0;
+    let wsum = 0; let hsum = 0;
     for (const p of sample) {
       const d2 = (p.x - x) ** 2 + (p.z - z) ** 2 + 1;
       const w = 1 / (d2 * d2);
       wsum += w; hsum += w * p.y;
-      if (d2 < nearest) { nearest = d2; nearestY = p.y; }
     }
+    // Nearest track point, and the lowest track within 70 m: the grass must stay
+    // under the tarmac everywhere, or it shows through the track.
+    let nearest = Infinity; let nearestY = 0; let lowNear = Infinity;
+    const cx = Math.floor(x / cell); const cz = Math.floor(z / cell);
+    for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) {
+      for (const p of grid.get(`${cx + dx},${cz + dz}`) || []) {
+        const d2 = (p.x - x) ** 2 + (p.z - z) ** 2;
+        if (d2 < nearest) { nearest = d2; nearestY = p.y; }
+        if (d2 < 70 * 70) lowNear = Math.min(lowNear, p.y);
+      }
+    }
+    if (nearest === Infinity) for (const p of sample) { const d2 = (p.x - x) ** 2 + (p.z - z) ** 2; if (d2 < nearest) { nearest = d2; nearestY = p.y; } }
+    if (lowNear < Infinity) nearestY = Math.min(nearestY, lowNear + 0.4);
     const d = Math.sqrt(nearest);
     const far = hsum / wsum;
     // Hug the track closely, then flatten out away from it.
@@ -293,7 +308,7 @@ export function buildTerrain(points, grassMap) {
     // Rolling countryside that grows away from the track
     const swell = Math.min(1, Math.max(0, (d - 90) / 600));
     const hills = (Math.sin(x / 170) * Math.cos(z / 210) * 0.6 + Math.sin(x / 61 + z / 83) * 0.25 + Math.cos(z / 47 - x / 120) * 0.15) * 38 * swell;
-    return h * (1 - edge) + minY * edge + Math.max(-6, hills) - (d < 40 ? 1.2 : 0.6);
+    return h * (1 - edge) + minY * edge + Math.max(-6, hills) - (d < 70 ? 1.6 : 0.6);
   };
   const segments = 200;
   const geometry = new THREE.PlaneGeometry(maxX - minX, maxZ - minZ, segments, segments);
@@ -316,7 +331,8 @@ export function buildTerrain(points, grassMap) {
     colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#ffffff", vertexColors: true, map: grassMap, roughness: 1, side: THREE.DoubleSide }));
+  // Drawn a little behind everything else, so the tarmac always wins where they meet.
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#ffffff", vertexColors: true, map: grassMap, roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }));
   mesh.receiveShadow = true;
   return { mesh, heightAt };
 }
@@ -420,9 +436,10 @@ export function interp(xs, ys, x) {
 /** WebGL renderer with the same look on phones and computers. */
 export function createRenderer(canvas, mobile) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Full sharpness on phones (their screens run at 3x), capped to keep it smooth.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 2.5 : 2));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.72;

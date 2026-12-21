@@ -52,7 +52,7 @@ export function skyAndLight(scene, renderer, { mobile }) {
   scene.add(new THREE.HemisphereLight("#cfe4ff", "#4a6a35", 0.35));
   const sun = new THREE.DirectionalLight("#fff1d8", 2.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.03;
   const size = 70;
