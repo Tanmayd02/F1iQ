@@ -2,12 +2,18 @@
 import { esc } from "../data.js";
 import { renderReaction } from "../games/reaction.js";
 import { renderGhost } from "../games/ghost.js";
+import { renderDrive } from "../games/drive.js";
 import { renderPitWall } from "../games/pitwall.js";
 import { renderPodium } from "../games/podium.js";
 import { renderQuiz } from "../games/quiz.js";
 import { best } from "../games/scores.js";
 
 const GAMES = [
+  {
+    key: "drive", title: "Race the field", icon: "🏎️",
+    blurb: "Drive any real track yourself and race up to 19 rivals, who drive their real qualifying laps. Start lights, tyre smoke, overtakes, and you can load your own car model.",
+    score: () => (best("drive-any") ? `Best finish: ${best("drive-any").label}` : ""),
+  },
   {
     key: "ghost", title: "Ghost racer", icon: "🏁",
     blurb: "Drive a real qualifying lap in 3D against the pole sitter's ghost. You work the throttle and brakes; brake too late and you run wide.",
@@ -46,6 +52,7 @@ export async function renderGames(app, { args, index, isCurrent }) {
   const ctx = { target, args: rest, index, isCurrent };
   if (key === "reaction") return renderReaction(ctx);
   if (key === "ghost") return renderGhost(ctx);
+  if (key === "drive") return renderDrive(ctx);
   if (key === "pitwall") return renderPitWall(ctx);
   if (key === "podium") return renderPodium(ctx);
   if (key === "quiz") return renderQuiz(ctx);

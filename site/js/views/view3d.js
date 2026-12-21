@@ -6,6 +6,7 @@ import { cleanup, onResize } from "../lifecycle.js";
 import { livery } from "../liveries.js";
 import { canRecord, startRecording } from "../video.js";
 import { buildCar } from "../scene3d/car.js";
+import { carFactory } from "../carmodels.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
@@ -27,10 +28,11 @@ const CAMERAS = [
 export async function render3d({ season, round, race, target, isCurrent }) {
   target.innerHTML = '<div class="loading">Building the 3D track…</div>';
   const pad = String(round).padStart(2, "0");
-  const [track, replay, quali] = await Promise.all([
+  const [track, replay, quali, customCar] = await Promise.all([
     load(`${season}/${pad}/track3d.json`),
     race.has_replay ? load(`${season}/${pad}/replay.json`).catch(() => null) : null,
     race.has_quali_telemetry ? load(`${season}/${pad}/quali.json`).catch(() => null) : null,
+    carFactory(),
   ]);
   if (!isCurrent()) return;
 
@@ -127,7 +129,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   const makeCar = (code) => {
     const group = new THREE.Group();
-    const model = buildCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number });
+    // A car model you loaded yourself replaces every car when you chose "Every car".
+    const model = customCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number }, false);
     model.add(contactShadow());
     group.add(model);
     const label = labelSprite(code, driverColor(code));

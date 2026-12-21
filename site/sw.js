@@ -1,7 +1,7 @@
 // Offline support for the installed app.
 // Code and styles: served from the cache at once and refreshed in the background.
 // Data and the page itself: fetched fresh when online, from the cache when offline.
-const CACHE = "f1iq-v2";
+const CACHE = "f1iq-v3";
 const SHELL = ["./", "index.html", "css/style.css", "js/app.js", "vendor/three.min.js", "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {

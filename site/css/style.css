@@ -488,3 +488,58 @@ body.no-scroll { overflow: hidden; }
   .pedal.steer { width: 60px; height: 64px; }
   .ghost-stage .g-speed { bottom: auto; top: 54px; left: 8px; transform: none; }
 }
+
+/* ---------- Race the field ---------- */
+.drive-stage { user-select: none; -webkit-user-select: none; }
+.d-tower { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 2px; font: 800 .78rem/1 system-ui, sans-serif; pointer-events: none; }
+.d-tower > div { display: flex; align-items: center; gap: 6px; background: rgba(8, 14, 32, .78); padding: 5px 10px 5px 6px; border-radius: 4px; color: #fff; min-width: 84px; }
+.d-tower > div b { width: 18px; text-align: right; color: rgba(255, 255, 255, .7); }
+.d-tower > div i { width: 4px; height: 13px; border-radius: 2px; }
+.d-tower > div.me { background: linear-gradient(90deg, #ffd400, #ffb300); color: #111; }
+.d-tower > div.me b { color: #111; }
+.d-tower .d-gap { background: none; justify-content: center; padding: 0; min-width: 0; color: rgba(255, 255, 255, .7); }
+.d-top { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; pointer-events: none; }
+.d-top > div { background: rgba(8, 14, 32, .78); padding: 6px 12px; display: flex; flex-direction: column; align-items: center; color: #fff; }
+.d-top > div:first-child { border-radius: 8px 0 0 8px; border-left: 3px solid var(--accent); }
+.d-top > div:last-child { border-radius: 0 8px 8px 0; }
+.d-top span { font-size: .62rem; letter-spacing: .12em; color: rgba(255, 255, 255, .65); font-weight: 700; }
+.d-top b { font: 800 1.05rem/1.2 ui-monospace, "SF Mono", Menlo, monospace; }
+.d-bestlap b { color: #c49bff; }
+.drive-stage canvas.d-map { position: absolute; top: 10px; right: 10px; left: auto; width: 120px; height: 120px; pointer-events: none; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .5)); }
+.d-gauge { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); width: 150px; height: 150px; pointer-events: none; }
+.drive-stage .d-gauge canvas { position: static; width: 100%; height: 100%; }
+.d-lights { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); display: none; gap: 10px; padding: 10px 14px; background: #0b0b0f; border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, .6); pointer-events: none; }
+.d-lights.show { display: flex; }
+.d-lights i { width: 30px; height: 30px; border-radius: 50%; background: #2a0d0d; box-shadow: inset 0 0 6px #000; }
+.d-lights i.on { background: radial-gradient(circle at 40% 35%, #ff8a80, #ff1a1a 55%, #a00000); box-shadow: 0 0 18px #ff2a2a; }
+.drive-stage .ghost-tools { top: 140px; bottom: auto; }
+.d-results .mini { margin: 8px auto; border-collapse: collapse; font-size: .85rem; }
+.d-results .mini td { padding: 3px 10px; text-align: left; }
+.d-results .mini tr.me { background: rgba(255, 212, 0, .2); font-weight: 800; }
+.garage { margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.garage-head { display: flex; flex-direction: column; gap: 2px; }
+.garage-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.file-btn { align-self: flex-start; cursor: pointer; }
+.garage-msg.bad { color: #ff7a7a; }
+@media (max-width: 640px) {
+  .d-tower { top: 6px; left: 6px; font-size: .7rem; }
+  .d-tower > div { min-width: 70px; padding: 4px 8px 4px 5px; }
+  .d-top { top: auto; bottom: 232px; }
+  .d-top > div { padding: 4px 8px; }
+  .d-top b { font-size: .9rem; }
+  .drive-stage canvas.d-map { width: 92px; height: 92px; top: 6px; right: 6px; }
+  .d-gauge { width: 118px; height: 118px; bottom: 104px; }
+  .drive-stage .ghost-tools { top: 104px; }
+  .d-lights i { width: 22px; height: 22px; }
+}
+@media (orientation: landscape) { .drive-stage.immersive .d-top, .stage3d:fullscreen .d-top { top: max(10px, env(safe-area-inset-top)); bottom: auto; } }
+@media (max-height: 500px) and (orientation: landscape) {
+  .d-gauge { width: 100px; height: 100px; bottom: 6px; }
+  .d-top { top: 6px; bottom: auto; }
+  .d-top > div { padding: 3px 9px; }
+  .d-top b { font-size: .85rem; }
+  .d-tower { font-size: .68rem; top: 6px; left: 6px; }
+  .d-tower > div { padding: 3px 7px 3px 4px; min-width: 64px; }
+  .drive-stage canvas.d-map { width: 84px; height: 84px; top: 6px; }
+  .drive-stage .ghost-tools { top: 96px; }
+}
