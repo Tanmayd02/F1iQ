@@ -584,3 +584,17 @@ body.no-scroll { overflow: hidden; }
 .d-lights i.on { background: radial-gradient(circle at 40% 35%, #ff8a80, #ff1a1a 55%, #a00000); box-shadow: 0 0 16px #ff2a2a; }
 @media (max-height: 500px) and (orientation: landscape) { .d-lights i { width: 18px; height: 18px; } }
 @media (max-width: 640px) { .d-lights { top: 34%; } .d-lights i { width: 20px; height: 20px; } }
+.pw-radar { display: flex; gap: 6px; align-items: flex-end; height: 64px; padding: 6px 10px; background: #0d0d12; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+.pw-radar > span { align-self: center; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 800; margin-right: 6px; }
+.pw-radar > div { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; }
+.pw-radar > div i { display: block; border-radius: 3px 3px 0 0; transition: height .3s; }
+.pw-radar > div small { text-align: center; font-size: .65rem; color: var(--muted); }
+.pw-board { grid-template-columns: repeat(5, 1fr); }
+.d-delta { position: absolute; top: 10px; left: 10px; display: none; flex-direction: column; background: rgba(8, 14, 32, .82); border-radius: 8px; padding: 6px 14px; color: #fff; pointer-events: none; border-left: 4px solid var(--accent); }
+.d-delta.show { display: flex; }
+.d-delta span { font-size: .62rem; letter-spacing: .12em; text-transform: uppercase; color: rgba(255, 255, 255, .65); font-weight: 700; }
+.d-delta b { font: 800 1.5rem/1.1 ui-monospace, "SF Mono", Menlo, monospace; }
+.d-delta.good { border-left-color: #2fd17a; } .d-delta.good b { color: #2fd17a; }
+.d-delta.bad { border-left-color: #ff4d4d; } .d-delta.bad b { color: #ff7070; }
+.drive-stage.cinematic .d-delta { opacity: 0; }
+@media (max-width: 640px) { .d-delta { top: 6px; left: 6px; padding: 4px 10px; } .d-delta b { font-size: 1.1rem; } }

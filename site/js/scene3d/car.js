@@ -178,11 +178,24 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const seg = low ? 12 : 22;
 
   // Two-tone paint: the team colour on top, the second colour low down and at the back.
-  const bodyPaint = (x, y, z) => {
+  const defaultBody = (x, y, z) => {
     const split = 0.34 + 0.12 * Math.max(0, Math.min(1, (z + 0.5) / 2));
     return y < split || z < -1.75 ? second : base;
   };
-  const podPaint = (x, y, z) => (y > 0.42 && z > -0.2 ? base : y < 0.22 ? second : (z < -0.6 ? second : base));
+  const defaultPod = (x, y, z) => (y > 0.42 && z > -0.2 ? base : y < 0.22 ? second : (z < -0.6 ? second : base));
+  // A team's paint pattern: rules of where each colour goes, first match wins.
+  const named = { base, second, accent, extra: new THREE.Color(scheme.extra || scheme.accent) };
+  const byRules = (part, fallback) => (x, y, z) => {
+    for (const r of scheme.rules || []) {
+      if (r.part && r.part !== part) continue;
+      if (r.z && (z < r.z[0] || z > r.z[1])) continue;
+      if (r.y && (y < r.y[0] || y > r.y[1])) continue;
+      return named[r.c];
+    }
+    return scheme.rules ? base : fallback(x, y, z);
+  };
+  const bodyPaint = byRules("body", defaultBody);
+  const podPaint = byRules("pod", defaultPod);
 
   const paintParts = [];
   const carbonParts = [];

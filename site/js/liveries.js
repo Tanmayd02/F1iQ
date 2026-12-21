@@ -1,19 +1,88 @@
-// Team colour schemes for the 3D cars. These are styled on each team's colours,
-// not copies of real livery artwork, sponsor logos or trademarks.
+// Team paint schemes for the 3D cars: each team's current colours, placed where
+// the real car has them. No sponsor logos or team badges are drawn.
 
+// Each scheme: base, second and accent colours, and optional paint rules
+// ({ part: "body" | "pod", z: [from, to], y: [from, to], c: colour }) that place
+// the colours the way the team's current car is painted. z runs from the rear
+// (-2.3) to the nose tip (2.8), y from the floor (0.1) to the airbox (1.0).
 const SCHEMES = [
-  [/mclaren/i, { base: "#ff8000", second: "#1b1b1f", accent: "#47c7fc" }],
-  [/ferrari/i, { base: "#d40000", second: "#151515", accent: "#ffffff" }],
-  [/racing bulls|rb f1|alphatauri|toro rosso|visa/i, { base: "#f2f2f2", second: "#1634cb", accent: "#e30613" }],
-  [/red bull/i, { base: "#1e2a4a", second: "#db0a40", accent: "#ffc906" }],
-  [/mercedes/i, { base: "#c7ccd1", second: "#111111", accent: "#00d2be" }],
-  [/williams/i, { base: "#041e42", second: "#00a3e0", accent: "#ffffff" }],
-  [/aston martin|racing point|force india/i, { base: "#00594f", second: "#0b2a25", accent: "#cedc00" }],
-  [/haas/i, { base: "#f4f4f4", second: "#1a1a1a", accent: "#e6002b" }],
-  [/audi/i, { base: "#a6aab0", second: "#111111", accent: "#f50537" }],
-  [/sauber|alfa romeo/i, { base: "#1a1a1a", second: "#52e252", accent: "#ffffff" }],
-  [/alpine|renault/i, { base: "#0a2f6e", second: "#0078c1", accent: "#fd4bc7" }],
-  [/cadillac/i, { base: "#111111", second: "#e8e8e8", accent: "#c9a227" }],
+  [/mclaren/i, { base: "#ff8000", second: "#1d1d21", accent: "#ff8000", rules: [
+    { part: "body", z: [2.35, 3], c: "second" },
+    { part: "body", y: [0, 0.3], c: "second" },
+    { part: "pod", y: [0, 0.36], c: "second" },
+    { part: "pod", z: [-3, -0.7], c: "second" },
+    { part: "body", z: [-3, -1.5], y: [0, 0.5], c: "second" },
+  ] }],
+  [/ferrari/i, { base: "#e1000f", second: "#141414", accent: "#ffffff", rules: [
+    { part: "body", y: [0, 0.24], c: "second" },
+    { part: "body", z: [-1.4, 0.2], y: [0.62, 0.7], c: "accent" },
+    { part: "pod", y: [0.38, 0.43], c: "accent" },
+    { part: "pod", y: [0, 0.24], c: "second" },
+    { part: "body", z: [2.5, 3], c: "accent" },
+  ] }],
+  [/racing bulls|rb f1|alphatauri|toro rosso|visa/i, { base: "#f4f5f7", second: "#1634cb", accent: "#e30613", rules: [
+    { part: "pod", y: [0, 0.4], c: "second" },
+    { part: "body", y: [0, 0.3], c: "second" },
+    { part: "pod", y: [0.4, 0.44], c: "accent" },
+    { part: "body", z: [2.4, 3], c: "second" },
+  ] }],
+  [/red bull/i, { base: "#16213e", second: "#db0a40", accent: "#ffc906", extra: "#0f1830", rules: [
+    { part: "body", z: [2.45, 3], c: "accent" },
+    { part: "pod", z: [-0.2, 0.9], y: [0.28, 0.5], c: "second" },
+    { part: "body", z: [-1.3, -0.3], y: [0.55, 0.8], c: "second" },
+    { part: "body", y: [0, 0.26], c: "extra" },
+    { part: "pod", y: [0, 0.26], c: "extra" },
+  ] }],
+  [/mercedes/i, { base: "#c4c9cf", second: "#0e0e10", accent: "#00d7b6", rules: [
+    { part: "body", z: [0.42, 0.6], c: "accent" },
+    { part: "body", z: [0.6, 3], c: "second" },
+    { part: "pod", z: [0.25, 3], c: "second" },
+    { part: "pod", z: [0.1, 0.25], c: "accent" },
+    { part: "body", y: [0, 0.22], c: "second" },
+    { part: "pod", y: [0, 0.22], c: "second" },
+  ] }],
+  [/williams/i, { base: "#0a1e5c", second: "#00a0e9", accent: "#ffffff", rules: [
+    { part: "pod", y: [0, 0.34], c: "second" },
+    { part: "body", y: [0, 0.27], c: "second" },
+    { part: "pod", y: [0.34, 0.37], c: "accent" },
+    { part: "body", z: [2.4, 3], c: "second" },
+  ] }],
+  [/aston martin|racing point|force india/i, { base: "#00665e", second: "#0b2a25", accent: "#cedc00", rules: [
+    { part: "pod", y: [0.44, 0.49], c: "accent" },
+    { part: "body", z: [-1.6, 0.3], y: [0.66, 0.72], c: "accent" },
+    { part: "body", y: [0, 0.24], c: "second" },
+    { part: "pod", y: [0, 0.24], c: "second" },
+  ] }],
+  [/haas/i, { base: "#f4f4f4", second: "#1a1a1a", accent: "#e6002b", rules: [
+    { part: "pod", y: [0.33, 0.38], c: "accent" },
+    { part: "body", y: [0.36, 0.41], c: "accent" },
+    { part: "pod", y: [0, 0.33], c: "second" },
+    { part: "body", y: [0, 0.36], c: "second" },
+    { part: "body", z: [2.45, 3], c: "second" },
+  ] }],
+  [/audi/i, { base: "#b9bcc2", second: "#121212", accent: "#e1001a", rules: [
+    { part: "body", z: [-3, -0.5], c: "second" },
+    { part: "pod", z: [-3, -0.1], c: "second" },
+    { part: "pod", z: [-0.1, 0.1], c: "accent" },
+    { part: "body", z: [-0.5, -0.35], c: "accent" },
+    { part: "body", y: [0, 0.22], c: "second" },
+  ] }],
+  [/sauber|alfa romeo/i, { base: "#141414", second: "#52e252", accent: "#ffffff", rules: [
+    { part: "pod", y: [0.38, 1], z: [-0.3, 1], c: "second" },
+    { part: "body", z: [2.3, 3], c: "second" },
+    { part: "body", z: [-1.2, 0.2], y: [0.6, 0.66], c: "second" },
+  ] }],
+  [/alpine|renault/i, { base: "#0b3b8f", second: "#071e4a", accent: "#ff7ad9", rules: [
+    { part: "pod", y: [0.3, 1], c: "accent" },
+    { part: "body", z: [-3, -0.6], y: [0.4, 1], c: "accent" },
+    { part: "body", y: [0, 0.26], c: "second" },
+    { part: "pod", y: [0, 0.3], c: "second" },
+  ] }],
+  [/cadillac/i, { base: "#101010", second: "#f2f2f2", accent: "#c9a227", rules: [
+    { part: "pod", y: [0.38, 1], c: "second" },
+    { part: "body", z: [-3, -0.4], y: [0.45, 1], c: "second" },
+    { part: "pod", y: [0.34, 0.38], c: "accent" },
+  ] }],
   [/lotus/i, { base: "#0b0b0b", second: "#c9a227", accent: "#c9a227" }],
   [/brabham/i, { base: "#f4f4f4", second: "#0b3d91", accent: "#0b3d91" }],
   [/tyrrell/i, { base: "#0b3d91", second: "#f4f4f4", accent: "#f4f4f4" }],
