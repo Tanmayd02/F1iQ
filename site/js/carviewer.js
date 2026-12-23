@@ -11,7 +11,7 @@ export function mountCar(container, scheme) {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   } catch {
     container.innerHTML = "";
-    return;
+    return null;
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -26,8 +26,15 @@ export function mountCar(container, scheme) {
   const floor = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshStandardMaterial({ color: "#26262f", roughness: 0.6 }));
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
-  const car = buildCar(scheme, "#ff3b3b");
+  let car = buildCar(scheme, "#ff3b3b");
   scene.add(car);
+  /** Repaint the car: swap in one with the new colours, keeping its angle. */
+  const setScheme = (next) => {
+    scene.remove(car);
+    car.traverse((part) => part.geometry?.dispose());
+    car = buildCar(next, "#ff3b3b");
+    scene.add(car);
+  };
 
   let angle = 0.6; let dragging = false; let lastX = 0; let velocity = 0.25;
   canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; canvas.setPointerCapture(e.pointerId); });
@@ -53,4 +60,5 @@ export function mountCar(container, scheme) {
   const observer = new ResizeObserver(resize);
   observer.observe(container);
   cleanup.push(() => { cancelAnimationFrame(frame); observer.disconnect(); renderer.dispose(); });
+  return { setScheme };
 }
