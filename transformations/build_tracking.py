@@ -438,9 +438,20 @@ def build_fact_session_summary(laps: pd.DataFrame, results: pd.DataFrame | None 
     return summary.sort_values(["round", "session_type", "best_lap_s"]).reset_index(drop=True)
 
 
+def clean_weather(weather: pd.DataFrame) -> pd.DataFrame:
+    """Blank out sensor glitches: the timing feed sometimes sends 0 °C for a sample."""
+    weather = weather.copy()
+    for col in ("air_temperature", "track_temperature"):
+        if col in weather:
+            values = pd.to_numeric(weather[col], errors="coerce")
+            weather[col] = values.where(values > 0)
+    return weather
+
+
 def build_fact_weather_summary(weather: pd.DataFrame) -> pd.DataFrame:
     if weather.empty:
         return pd.DataFrame()
+    weather = clean_weather(weather)
     return weather.groupby(["season", "round", "race_slug", "session_type"], as_index=False).agg(
         air_temp_min=("air_temperature", "min"),
         air_temp_max=("air_temperature", "max"),
