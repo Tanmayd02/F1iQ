@@ -185,6 +185,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 12000);
   const { sun, sunDirection } = skyAndLight(scene, renderer, { mobile });
+  // The sun's shadow follows your car: a tighter box gives crisper shadows under the cars
+  Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45 });
+  sun.shadow.camera.updateProjectionMatrix();
+  if (!mobile) sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.radius = 3;
   const points = trackPoints(track3d, 1);
   const trackGroup = buildTrack(points, track3d.corners);
   scene.add(trackGroup);

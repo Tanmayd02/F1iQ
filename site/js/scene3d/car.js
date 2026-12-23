@@ -53,6 +53,31 @@ const paintMaterial = () => new THREE.MeshPhysicalMaterial({
   vertexColors: true, roughness: 0.32, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08,
 });
 
+/** Tyre sidewall: rubber with lettering and a stripe in the compound colour. */
+const sidewallCache = new Map();
+function sidewallMaterial(color) {
+  if (sidewallCache.has(color)) return sidewallCache.get(color);
+  const size = 512; const c = document.createElement("canvas"); c.width = c.height = size;
+  const g = c.getContext("2d"); const mid = size / 2;
+  const R = (r) => (r / 0.352) * mid; // metres to pixels
+  g.fillStyle = "#121214"; g.beginPath(); g.arc(mid, mid, R(0.352), 0, Math.PI * 2); g.fill();
+  g.strokeStyle = color; g.lineWidth = R(0.012); g.beginPath(); g.arc(mid, mid, R(0.318), 0, Math.PI * 2); g.stroke();
+  g.fillStyle = "#d8d8dc"; g.font = `900 ${Math.round(R(0.03))}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+  for (const start of [0, Math.PI]) {
+    const text = "F1IQ  RACING";
+    for (let k = 0; k < text.length; k += 1) {
+      const a = start + (k - text.length / 2) * 0.075;
+      g.save(); g.translate(mid + Math.cos(a) * R(0.282), mid + Math.sin(a) * R(0.282)); g.rotate(a + Math.PI / 2);
+      g.fillStyle = k < 4 ? color : "#d8d8dc"; g.fillText(text[k], 0, 0); g.restore();
+    }
+  }
+  g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(mid, mid, R(0.232), 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.85, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
+  sidewallCache.set(color, mat);
+  return mat;
+}
+
 // ------------------------------------------------------------------ geometry helpers
 
 /**
@@ -353,6 +378,7 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
     return g;
   };
   const bandMat = new THREE.MeshStandardMaterial({ color: compoundColor, roughness: 0.6 });
+  const wallMat = low ? null : sidewallMaterial(compoundColor);
   const wheelDefs = [[-0.86, 1.78, 0.3], [0.86, 1.78, 0.3], [-0.84, -1.6, 0.4], [0.84, -1.6, 0.4]];
   for (const [x, z, w] of wheelDefs) {
     const wheel = new THREE.Group();
@@ -372,6 +398,11 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
       }
       const band = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.012, 6, 36).rotateY(Math.PI / 2).translate(side * (w / 2 + 0.002), 0, 0), bandMat);
       wheel.add(band);
+      // Sidewall lettering in the compound colour, on both faces of the tyre
+      for (const face of [-1, 1]) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.232, 0.352, 48, 1).rotateY(face * Math.PI / 2).translate(face * (w / 2 + 0.003), 0, 0), wallMat);
+        wheel.add(ring);
+      }
     }
     wheel.position.set(x, 0.36, z);
     wheel.userData.wheel = true;
