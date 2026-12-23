@@ -598,3 +598,36 @@ body.no-scroll { overflow: hidden; }
 .d-delta.bad { border-left-color: #ff4d4d; } .d-delta.bad b { color: #ff7070; }
 .drive-stage.cinematic .d-delta { opacity: 0; }
 @media (max-width: 640px) { .d-delta { top: 6px; left: 6px; padding: 4px 10px; } .d-delta b { font-size: 1.1rem; } }
+
+/* Race game: DRS, tow, results */
+.d-aero { position: absolute; bottom: 122px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; }
+.d-aero span { font: 800 .72rem/1 system-ui, sans-serif; letter-spacing: .08em; padding: 5px 9px; border-radius: 6px; background: rgba(8, 14, 32, .7); color: rgba(255, 255, 255, .3); border: 1px solid rgba(255, 255, 255, .12); }
+.d-drs.ready { color: #2fd17a; border-color: #2fd17a; }
+.d-drs.open { background: #2fd17a; color: #062814; border-color: #2fd17a; }
+.d-tow { display: none; }
+.d-tow.on { display: inline-block; color: #8ec5ff; border-color: #8ec5ff; }
+.drive-stage.cinematic .d-aero { opacity: 0; }
+.pedal.drs { width: 64px; height: 64px; align-self: flex-end; background: rgba(40, 50, 70, .55); font-size: .75rem; }
+.pedal.drs.ready { background: rgba(47, 209, 122, .55); border-color: #2fd17a; }
+.pedal.drs.down { background: #2fd17a; color: #062814; }
+.drive-stage.tilt .g-steer { display: none; }
+.d-res-head { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+.d-res-head div { background: rgba(255, 255, 255, .06); border-radius: 10px; padding: 8px 4px; }
+.d-res-head small { display: block; font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; opacity: .65; }
+.d-res-head b { font-size: 1.35rem; }
+.d-res-table { max-height: 240px; overflow-y: auto; margin: 6px 0; }
+.d-results .mini th { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; opacity: .6; padding: 3px 10px; text-align: left; }
+.d-results .purple, .d-results span.purple { color: #c77dff; font-weight: 800; }
+.d-dot { display: inline-block; width: 4px; height: 12px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; }
+@media (max-width: 640px) {
+  .d-aero { bottom: 190px; }
+  .pedal.drs { width: 54px; height: 54px; }
+  .d-res-head b { font-size: 1.05rem; }
+  .d-res-table { max-height: 34vh; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .d-aero { bottom: 86px; }
+  .d-res-table { max-height: 30vh; }
+  .d-results h2 { margin: 2px 0; }
+}
+.d-results .d-menu-link { display: block; margin: 6px auto 0; }

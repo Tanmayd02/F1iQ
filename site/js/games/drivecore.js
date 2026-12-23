@@ -3,7 +3,7 @@
 // that grows with speed, understeer when you ask for more grip than the tyres have,
 // and less grip on kerbs and grass.
 
-import { accel } from "./ghostcore.js";
+import { accel, DRAG } from "./ghostcore.js";
 
 export const HALF_WIDTH = 6.5; // m
 const KERB = 1.4;
@@ -164,6 +164,8 @@ export function stepCar(car, input, track, dt) {
   if (input.assist && assistBrake(car, track)) pedals = { throttle: false, brake: true };
   car.braking = !!pedals.brake;
   let a = accel(car.v, pedals);
+  // DRS and slipstream cut drag: input.dragCut is the share of drag removed (0..0.5)
+  if (pedals.throttle && !pedals.brake && input.dragCut) a += DRAG * car.v * car.v * Math.min(0.5, input.dragCut);
   if (car.surface === "grass") a -= 4 + 0.003 * car.v * car.v;
   car.v = Math.max(0, car.v + a * dt);
 
@@ -205,6 +207,31 @@ export function stepCar(car, input, track, dt) {
   car.along = where.along;
   return events;
 }
+
+/**
+ * DRS zones: the longest flat-out straights (where no corner limits the speed).
+ * Returns up to 3 zones as { from, to } distances into the lap, longest first.
+ * A zone may wrap past the start line (to < from).
+ */
+export function drsZones(track, minLength = 300) {
+  const { n, vmax, cumulative, length } = track;
+  const fast = vmax.map((v) => v >= 95);
+  if (fast.every(Boolean)) return [{ from: 0, to: length }];
+  // Start scanning just after a slow point so runs don't split at the line
+  const s0 = fast.indexOf(false);
+  const runs = []; let run = null;
+  for (let k = 1; k <= n; k += 1) {
+    const i = (s0 + k) % n;
+    if (fast[i]) { if (!run) run = { a: i, b: i, len: 0 }; else { run.len += ((cumulative[i] - cumulative[run.b]) + length) % length; run.b = i; } }
+    else if (run) { runs.push(run); run = null; }
+  }
+  if (run) runs.push(run);
+  return runs.filter((r) => r.len >= minLength).sort((x, y) => y.len - x.len).slice(0, 3)
+    .map((r) => ({ from: (cumulative[r.a] + 60) % length, to: (cumulative[r.b] - 40 + length) % length, length: r.len - 100 }));
+}
+
+/** Is distance `along` inside the zone (handles zones that wrap past the line)? */
+export const inZone = (zone, along) => (zone.from <= zone.to ? along >= zone.from && along <= zone.to : along >= zone.from || along <= zone.to);
 
 /** Total distance covered (laps plus distance into the current lap). */
 export const progress = (car, track) => car.lap * track.length + car.along;

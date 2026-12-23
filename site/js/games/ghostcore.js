@@ -4,7 +4,7 @@
 
 export const GRIP = 1.03; // you may carry 3% more speed than the real car through corners
 const TOLERANCE = 1.5; // m/s over the limit before the car runs wide
-const DRAG = 0.00107; // gives a top speed of about 340 km/h
+export const DRAG = 0.00107; // gives a top speed of about 340 km/h
 const POWER = 760000 / 798; // W per kg
 const TRACTION = 12.5; // m/s² at low speed
 
