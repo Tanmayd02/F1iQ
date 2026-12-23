@@ -151,6 +151,9 @@ Then open http://localhost:8000. Pages:
   career stats, records and fun facts worked out from the results, a Wikipedia bio and
   photo, and (for teams) a 3D car in the team's colours. Each driver also has a
   season page with qualifying, race positions and points against their teammate.
+- **Rules**: the 2025 and 2026 regulations in plain words, what changed between them, what
+  2027 brings, a points calculator and a flag guide. Every rule links to its FIA article.
+  The text and sources are in `site/js/regs/regdata.js`; update it when the FIA publishes a new issue.
 - **Cars**: every 2025 and 2026 car with its engine, suspension, special liveries (pick one to
   repaint the 3D car) and a blueprint you can download. Real race photos load from Wikimedia Commons, with
   credits (`site/js/cars/photos.js`). Search by team, driver, engine, livery or
