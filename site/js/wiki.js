@@ -27,7 +27,7 @@ function resolve(data, titles) {
     for (const key of Object.keys(map)) if (map[key] === step.from) map[key] = step.to;
   }
   const pages = Object.fromEntries((data.query?.pages || []).map((p) => [p.title, p]));
-  return Object.fromEntries(titles.map((t) => [t, pages[map[t]] || null]));
+  return Object.fromEntries(titles.map((t) => [t, pages[map[t]] || pages[map[t].replace(/_/g, " ")] || null]));
 }
 
 /** Free thumbnails for many pages at once: { title: url | null }. */
@@ -52,6 +52,39 @@ export async function wikiThumbs(titles, size = 240) {
   return out;
 }
 
+/** Free photos with their credits for many pages at once: { title: photo | null }. */
+export async function wikiPhotos(titles, size = 500) {
+  const out = {}; const missing = [];
+  for (const t of titles) {
+    const hit = cacheGet(`photo${size}:${t}`);
+    if (hit !== undefined) out[t] = hit; else missing.push(t);
+  }
+  for (let i = 0; i < missing.length; i += 50) {
+    const batch = missing.slice(i, i + 50);
+    try {
+      const pages = resolve(await query({ action: "query", titles: batch.join("|"), prop: "pageimages", piprop: "thumbnail|name", pithumbsize: String(size), pilicense: "free", pilimit: "50" }), batch);
+      const files = [...new Set(batch.map((t) => pages[t]?.pageimage).filter(Boolean))].map((f) => `File:${f}`);
+      const info = files.length ? resolve(await query({ action: "query", titles: files.join("|"), prop: "imageinfo", iiprop: "extmetadata|url" }), files) : {};
+      for (const t of batch) {
+        const page = pages[t]; const ii = page?.pageimage && info[`File:${page.pageimage}`]?.imageinfo?.[0];
+        out[t] = page?.thumbnail && ii ? { url: page.thumbnail.source, ...creditOf(ii) } : null;
+        cacheSet(`photo${size}:${t}`, out[t]);
+      }
+    } catch { batch.forEach((t) => { out[t] = null; }); }
+  }
+  return out;
+}
+
+function creditOf(ii) {
+  const meta = ii?.extmetadata || {};
+  return {
+    artist: strip(meta.Artist?.value) || "Unknown author",
+    license: strip(meta.LicenseShortName?.value) || "Free licence",
+    license_url: meta.LicenseUrl?.value || null,
+    source: ii?.descriptionurl || null,
+  };
+}
+
 function strip(html) {
   const div = document.createElement("div");
   div.innerHTML = html || "";
@@ -71,14 +104,7 @@ export async function wikiProfile(title) {
     if (page.thumbnail && page.pageimage) {
       const info = await query({ action: "query", titles: `File:${page.pageimage}`, prop: "imageinfo", iiprop: "extmetadata|url" });
       const ii = info.query?.pages?.[0]?.imageinfo?.[0];
-      const meta = ii?.extmetadata || {};
-      photo = {
-        url: page.thumbnail.source,
-        artist: strip(meta.Artist?.value) || "Unknown author",
-        license: strip(meta.LicenseShortName?.value) || "Free licence",
-        license_url: meta.LicenseUrl?.value || null,
-        source: ii?.descriptionurl || null,
-      };
+      photo = { url: page.thumbnail.source, ...creditOf(ii) };
     }
     const extract = (page.extract || "").split("\n").filter(Boolean).slice(0, 3).join("\n\n")
       .replace(/\s*\(\s*;?\s*\)/g, "").replace(/\(\s*;\s*/g, "(");
