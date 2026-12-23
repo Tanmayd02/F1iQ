@@ -202,17 +202,11 @@ function inPattern({ type, size = 0.2, fill = 0.5 }, u, v) {
   return true;
 }
 
-/** Build the car. options: { number, compoundColor, lod: "high" | "low" | "show" }; "show" has sharper paint edges for close-ups. */
-export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
-  const m = sharedMaterials();
+/** The colours of a scheme, and which one each spot on the car gets. */
+export function painter(scheme) {
   const base = new THREE.Color(scheme.base);
   const second = new THREE.Color(scheme.second);
   const accent = new THREE.Color(scheme.accent);
-  const car = new THREE.Group();
-  const low = options.lod === "low";
-  const show = options.lod === "show";
-  const seg = low ? 12 : show ? 88 : 22;
-
   // Two-tone paint: the team colour on top, the second colour low down and at the back.
   const defaultBody = (x, y, z) => {
     const split = 0.34 + 0.12 * Math.max(0, Math.min(1, (z + 0.5) / 2));
@@ -238,6 +232,17 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const bodyPaint = byRules("body", defaultBody);
   // Single-colour parts, unless the scheme names a colour for them.
   const partPaint = (name, fallback) => (scheme.parts?.[name] ? colour(scheme.parts[name]) : fallback);
+  return { base, second, accent, colour, byRules, bodyPaint, defaultPod, partPaint };
+}
+
+/** Build the car. options: { number, compoundColor, lod: "high" | "low" | "show" }; "show" has sharper paint edges for close-ups. */
+export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
+  const m = sharedMaterials();
+  const { base, second, accent, colour, byRules, bodyPaint, defaultPod, partPaint } = painter(scheme);
+  const car = new THREE.Group();
+  const low = options.lod === "low";
+  const show = options.lod === "show";
+  const seg = low ? 12 : show ? 88 : 22;
 
   const paintParts = [];
   const carbonParts = [];
@@ -530,3 +535,6 @@ function stripForMerge(g) {
   if (g.attributes.color) g.deleteAttribute("color");
   return normalise(g, false);
 }
+
+// The exploded view (garage/explode3d.js) builds its parts from the same pieces.
+export { loft, plate, boxG, rod, colorize, luminance, sharedMaterials, paintMaterial, sidewallMaterial };

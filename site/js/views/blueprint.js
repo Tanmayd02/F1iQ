@@ -10,15 +10,12 @@ import { CHAMPION_CARS, CHAMPION_VERSIONS } from "../blueprint/champions.js";
 import { sideArt, topArt, frontArt, shapeOf, extent, DEFS } from "../blueprint/draw.js";
 import { SPAN, sideFrame, placePins, zoomFrame, poster } from "../blueprint/sheet.js";
 import { RULES as REGS } from "../regs/regdata.js";
+import { classicHref } from "../garage/classics.js";
+import { garageNav } from "../garage/ui.js";
 
 const mm = (n) => `${n.toLocaleString("en-GB")} mm`;
 const out = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
 const wikiUrl = (title) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
-
-/** The three pages of this part of the site. */
-export const sectionTabs = (active, season = 2026) => `<nav class="tabs section-tabs" aria-label="Cars and rules">${[
-  ["blueprint", "#/blueprint", "Blueprint"], ["cars", `#/cars/${season}`, "2025–26 cars"], ["rules", `#/rules/${season}`, "Full rulebook"],
-].map(([key, href, label]) => `<a href="${href}" class="${key === active ? "active" : ""}">${label}</a>`).join("")}</nav>`;
 
 const thumb = (id) => { const s = shapeOf(id); return `<svg viewBox="-1450 -1330 6000 1400" aria-hidden="true">${sideArt(id)}</svg><b>${findEra(id).from}</b><span>${esc(s ? findEra(id).name : "")}</span>`; };
 
@@ -38,7 +35,7 @@ export async function renderBlueprint(app, { id, latest, isCurrent }) {
 
   app.innerHTML = `
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">${DEFS}</svg>
-    ${sectionTabs("blueprint")}
+    ${garageNav("eras")}
     <div class="era-strip" id="era-strip" role="navigation" aria-label="Rule eras">${ERAS.map((e) => `<a href="#/blueprint/${e.id}" class="era-chip ${e === era ? "active" : ""}" ${e === era ? 'aria-current="page"' : ""} title="${esc(e.name)}">${thumb(e.id)}</a>`).join("")}</div>
     <div class="era-head"><div class="eyebrow">${era.to ? `Rules of ${yearsOf(era)}` : `Rules from ${era.from}`}</div><h1>${esc(era.name)}</h1><p>${esc(era.line)}</p></div>
 
@@ -156,7 +153,7 @@ function drawStage($, era, shape) {
 
 /** Every car of the era: from the Wikipedia list, plus our own pages for 2025 and 2026. */
 function garageCars(era, list, seasons) {
-  const ours = seasons.flatMap((y) => carsOf(y)).map((c) => ({ title: "", name: `${carName(c)} ${c.chassis}`, engine: c.engine.name, years: [c.season], href: `#/cars/${c.season}/${c.id}`, car: c }));
+  const ours = seasons.flatMap((y) => carsOf(y)).map((c) => ({ title: "", name: `${carName(c)} ${c.chassis}`, engine: c.engine.name, years: [c.season], href: `#/garage/car/${c.season}/${c.id}`, car: c }));
   const covered = new Set(ours.flatMap((c) => c.years));
   const wiki = list.map((c) => ({ ...c, name: c.title.replace(/ \(.*\)$/, ""), years: c.years.filter((y) => seasons.includes(y) && !covered.has(y)) })).filter((c) => c.years.length);
   return [...wiki, ...ours].sort((a, b) => a.years[0] - b.years[0] || a.name.localeCompare(b.name));
@@ -233,7 +230,7 @@ function openCar($, car, isCurrent) {
       ${p ? `<figure><img src="${esc(p.url)}" alt="${esc(car.name)}"><figcaption>${photoCredit(p)}</figcaption></figure>` : ""}
       <h2>${esc(car.name)}</h2><dl class="car-facts">${facts.map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(String(v))}</dd></div>`).join("")}</dl>
       ${profile === undefined ? '<p class="muted">Loading…</p>' : (profile?.extract || "").split("\n\n").slice(0, 2).map((t) => `<p>${esc(t)}</p>`).join("")}
-      <p class="reg-src">${out(wikiUrl(car.title), "Read more on Wikipedia")}</p>`;
+      <div class="controls"><a class="btn" href="${classicHref(car)}">Open its page</a>${out(wikiUrl(car.title), "Read more on Wikipedia")}</div>`;
     box.querySelector("img")?.addEventListener("error", (e) => e.target.closest("figure").remove());
     box.querySelector(".car-close").addEventListener("click", () => box.close());
   };

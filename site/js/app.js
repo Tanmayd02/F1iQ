@@ -9,10 +9,11 @@ import { renderHistory } from "./views/history.js";
 import { renderH2H } from "./views/h2h.js";
 import { renderWhatIf } from "./views/whatif.js";
 import { renderGames } from "./views/games.js";
-import { renderCars } from "./views/cars.js";
+import { renderGarage, garageRedirect } from "./views/garage/index.js";
 import { renderRegs } from "./views/regs.js";
 import { renderBlueprint } from "./views/blueprint.js";
 import { eraOf, findEra } from "./blueprint/eras.js";
+import { findCar } from "./cars/cardata.js";
 import { runCleanup } from "./lifecycle.js";
 
 const app = document.getElementById("app");
@@ -36,7 +37,7 @@ function renderNav(season, view) {
     ["race", `#/race/${season}/${latestRound(season)}`, "Races"],
     ["drivers", `#/drivers/${season}`, "Drivers"],
     ["teams", `#/teams/${season}`, "Teams"],
-    ["blueprint", "#/blueprint", "Cars & rules"],
+    ["garage", "#/garage", "Garage"],
     ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare"],
     ["history", "#/history", "History"],
     ["games", "#/games", "Games"],
@@ -69,10 +70,13 @@ async function route() {
   runCleanup();
   hideTooltip();
   const { view, args } = parseRoute();
-  const asked = view === "blueprint" && findEra(args[0])?.to || Number(args[0]);
+  const moved = garageRedirect(view, args);
+  if (moved) { location.replace(moved); return; }
+  // Garage addresses name the season after the section: #/garage/car/2026/ferrari
+  const asked = view === "garage" ? Number(args.find((a) => /^20\d\d$/.test(a))) : view === "blueprint" && findEra(args[0])?.to || Number(args[0]);
   const season = index.seasons.some((s) => s.season === asked) ? asked : latestSeason();
   seasonSelect.value = String(season);
-  const navView = { driver: "drivers", team: "teams", h2h: "compare", whatif: "season", cars: "blueprint", rules: "blueprint" }[view] || view;
+  const navView = { driver: "drivers", team: "teams", h2h: "compare", whatif: "season", blueprint: "garage", rules: "garage" }[view] || view;
   renderNav(season, navView);
   app.innerHTML = '<div class="loading">Loading…</div>';
   try {
@@ -91,8 +95,8 @@ async function route() {
       await renderTeamsIndex(app, { season, isCurrent });
     } else if (view === "team") {
       await renderTeam(app, { id: args[0], isCurrent });
-    } else if (view === "cars") {
-      await renderCars(app, { season, all: args[0] === "all", id: args[1], isCurrent });
+    } else if (view === "garage") {
+      await renderGarage(app, { args, index, isCurrent });
     } else if (view === "blueprint") {
       await renderBlueprint(app, { id: args[0], latest: latestSeason(), isCurrent });
     } else if (view === "rules") {
@@ -132,7 +136,13 @@ async function start() {
   seasonSelect.addEventListener("change", () => {
     const { view } = parseRoute();
     const season = seasonSelect.value;
-    location.hash = view === "blueprint" ? `#/blueprint/${eraOf(Number(season)).id}` : ["drivers", "teams", "cars", "rules", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
+    if (view === "garage") {
+      const { args } = parseRoute(); const at = args.findIndex((a) => /^20\d\d$/.test(a));
+      const same = args[0] === "car" && !findCar(Number(season), args[2]);
+      location.hash = `#/garage/${same || at < 0 ? `cars/${season}` : args.map((a, i) => (i === at ? season : a)).join("/")}`;
+      return;
+    }
+    location.hash = view === "blueprint" ? `#/blueprint/${eraOf(Number(season)).id}` : ["drivers", "teams", "rules", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
   });
   document.getElementById("generated").textContent = `Updated ${new Date(index.generated_at).toLocaleString()}`;
   window.addEventListener("hashchange", route);

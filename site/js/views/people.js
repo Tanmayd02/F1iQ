@@ -3,7 +3,7 @@ import { load, esc, num } from "../data.js";
 import { lineChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
 import { wikiProfile, wikiThumbs, photoCredit } from "../wiki.js";
-import { livery } from "../liveries.js";
+import { chartColor, livery } from "../liveries.js";
 import { carsOfTeam } from "../cars/cardata.js";
 import { mountCar } from "../carviewer.js";
 
@@ -19,17 +19,6 @@ const FLAGS = {
 export const flag = (nationality) => FLAGS[nationality] || "🏁";
 
 /** Whole-year ticks, thinned out for long careers. */
-/** A team colour that stands out on the dark page (some liveries are navy or black). */
-function chartColor(scheme) {
-  const lum = (hex) => {
-    const h = String(hex || "").replace("#", "");
-    if (h.length < 6) return 0;
-    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  return [scheme.base, scheme.second, scheme.accent].find((c) => lum(c) > 0.22 && lum(c) < 0.92) || "#8ec5ff";
-}
-
 /** Championship position ticks: P1, P3, P5, P10, P15 ... up to the worst finish. */
 function positionTicks(positions) {
   const worst = Math.max(...positions, 1);
@@ -155,6 +144,7 @@ export async function renderDriver(app, { id, isCurrent, index }) {
           <div class="eyebrow">${flag(d.nationality)} ${esc(d.nationality || "")} ${d.number ? `· #${esc(d.number)}` : ""} ${d.code ? `· ${esc(d.code)}` : ""}</div>
           <h1>${esc(d.name)}</h1>
           <div class="muted">${born ? `Born ${born}${s.last_season >= new Date().getFullYear() - 1 ? ` (age ${age(d.born)})` : ""} · ` : ""}${s.first_season === s.last_season ? s.first_season : `${s.first_season}–${s.last_season}`} · ${esc(teamName)}</div>
+          ${carsOfTeam(teamName).some((c) => c.season === d.stats.last_season) ? `<div class="controls" style="margin:10px 0 0">${carsOfTeam(teamName).filter((c) => c.season === d.stats.last_season).map((c) => `<a class="btn" href="#/garage/car/${c.season}/${c.id}">${c.season} car: ${esc(c.chassis)} →</a>`).join("")}</div>` : ""}
           ${d.titles.length ? `<div class="crowns">${d.titles.map((y) => `<span class="crown">🏆 ${y}</span>`).join("")}</div>` : ""}
         </div>
       </div>
@@ -255,7 +245,7 @@ export async function renderTeam(app, { id, isCurrent }) {
           <h1>${esc(t.name)}</h1>
           <div class="muted">${last.season} drivers: ${last.driver_ids.map((d, i) => `<a href="#/driver/${d}">${esc(last.drivers[i])}</a>`).join(", ")}</div>
           ${t.titles.length ? `<div class="crowns">${t.titles.map((y) => `<span class="crown">🏆 ${y}</span>`).join("")}</div>` : ""}
-          ${cars.length ? `<div class="controls" style="margin:14px 0 0">${cars.map((c) => `<a class="btn" href="#/cars/${c.season}/${c.id}">${c.season} car: ${esc(c.chassis)} →</a>`).join("")}</div>` : ""}
+          ${cars.length ? `<div class="controls" style="margin:14px 0 0">${cars.map((c) => `<a class="btn" href="#/garage/car/${c.season}/${c.id}">${c.season} car: ${esc(c.chassis)} →</a>`).join("")}</div>` : ""}
         </div>
         <div class="car-stage" id="car" title="Drag to spin"></div>
       </div>

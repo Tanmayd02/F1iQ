@@ -49,7 +49,7 @@ export const PHOTOS = {
   ],
   "2025/mclaren": [
     photo("", "1c/2025_Singapore_GP_-_McLaren_-_Lando_Norris_-_FP2.jpg", "Lando Norris, 2025 Singapore Grand Prix", "Liauzh", "CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0"),
-    photo("1960s retro", "6c/Piastri_2025_Espagne_Grand_Prix.jpg", "Oscar Piastri, 2025 Spanish Grand Prix", "Roro00713", "CC0", "https://creativecommons.org/publicdomain/zero/1.0/deed.en"),
+    photo("Riviera", "6c/Piastri_2025_Espagne_Grand_Prix.jpg", "Oscar Piastri, 2025 Spanish Grand Prix", "Roro00713", "CC0", "https://creativecommons.org/publicdomain/zero/1.0/deed.en"),
   ],
   "2025/mercedes": [
     photo("", "f3/2025_Singapore_GP_-_Mercedes_-_George_Russell_-_FP1.jpg", "George Russell, 2025 Singapore Grand Prix", "Liauzh", "CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0"),
