@@ -37,33 +37,50 @@ export const noise = (ctx, size, base, spread, count) => {
 };
 
 export function asphaltTexture(plain = false) {
+  // 1024 px square: about 8 cm per pixel across the track, with fine aggregate
+  // grain, larger patches, a rubbered racing line and crisp painted edge lines.
+  const W = 1024; const H = 1024;
   const canvas = document.createElement("canvas");
-  canvas.width = 256; canvas.height = 512;
+  canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#56575d"; ctx.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 26000; i += 1) {
-    const v = Math.random();
-    ctx.fillStyle = v < 0.5 ? `rgba(20,20,24,${0.25 + v * 0.3})` : `rgba(170,170,176,${(v - 0.5) * 0.35})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 512, 1 + Math.random() * 1.5, 1 + Math.random() * 1.5);
+  // Low-frequency patches: a small random canvas scaled up smoothly
+  const patch = document.createElement("canvas"); patch.width = 16; patch.height = 16;
+  const pc = patch.getContext("2d");
+  for (let y = 0; y < 16; y += 1) for (let x = 0; x < 16; x += 1) { const v = 78 + Math.random() * 22; pc.fillStyle = `rgb(${v},${v},${v + 4})`; pc.fillRect(x, y, 1, 1); }
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(patch, 0, 0, W, H);
+  const img = ctx.getImageData(0, 0, W, H); const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = Math.random();
+    // Aggregate: mostly fine grain, with the odd light stone and dark pit
+    const grain = (r - 0.5) * 34 + (r > 0.985 ? 38 : 0) - (r < 0.02 ? 30 : 0);
+    d[i] = Math.max(0, Math.min(255, d[i] + grain));
+    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + grain));
+    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + grain + 2));
   }
+  ctx.putImageData(img, 0, 0);
   if (!plain) {
     // Rubbered-in racing line, darker in the middle of the track
-    const g = ctx.createLinearGradient(0, 0, 256, 0);
-    g.addColorStop(0.12, "rgba(15,15,18,0)"); g.addColorStop(0.35, "rgba(15,15,18,.35)");
-    g.addColorStop(0.65, "rgba(15,15,18,.35)"); g.addColorStop(0.88, "rgba(15,15,18,0)");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 512);
-    for (let i = 0; i < 40; i += 1) {
-      ctx.fillStyle = "rgba(10,10,12,.12)";
-      ctx.fillRect(60 + Math.random() * 136, Math.random() * 512, 2 + Math.random() * 4, 30 + Math.random() * 120);
+    const g = ctx.createLinearGradient(0, 0, W, 0);
+    g.addColorStop(0.1, "rgba(12,12,15,0)"); g.addColorStop(0.35, "rgba(12,12,15,.32)");
+    g.addColorStop(0.65, "rgba(12,12,15,.32)"); g.addColorStop(0.9, "rgba(12,12,15,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // Tyre streaks along the track
+    for (let i = 0; i < 70; i += 1) {
+      ctx.fillStyle = `rgba(8,8,10,${0.05 + Math.random() * 0.08})`;
+      ctx.fillRect(220 + Math.random() * 580, Math.random() * H, 4 + Math.random() * 14, 80 + Math.random() * 420);
     }
+    // A few repair seams across the track
+    for (let i = 0; i < 3; i += 1) { ctx.fillStyle = "rgba(20,20,24,.35)"; ctx.fillRect(0, Math.random() * H, W, 3); }
     // White edge lines
-    ctx.fillStyle = "#ededed";
-    ctx.fillRect(3, 0, 6, 512); ctx.fillRect(247, 0, 6, 512);
+    ctx.fillStyle = "#f2f2f2";
+    ctx.fillRect(10, 0, 24, H); ctx.fillRect(W - 34, 0, 24, H);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping; texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
+  texture.anisotropy = 16;
+  texture.generateMipmaps = true; texture.minFilter = THREE.LinearMipmapLinearFilter;
   return texture;
 }
 
@@ -167,7 +184,7 @@ export function buildTrack(points, corners) {
   const mat = (opts = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, ...opts });
 
   // Asphalt with a rubbered racing line and white edge lines painted in the texture
-  const asphalt = new THREE.Mesh(ribbon(-half, half, 0.06, () => "#ffffff", 24), mat({ map: asphaltTexture(), roughness: 0.82 }));
+  const asphalt = new THREE.Mesh(ribbon(-half, half, 0.06, () => "#ffffff", 13), mat({ map: asphaltTexture(), roughness: 0.82 }));
   asphalt.receiveShadow = true;
   group.add(asphalt);
 
@@ -239,10 +256,12 @@ export function buildTrack(points, corners) {
     const pit = box(16, 9, len, pitMat);
     pit.position.set(p.x - nn.x * (half + 26), p.y + 4.5, p.z - nn.z * (half + 26));
     pit.rotation.y = yaw;
+    pit.userData.pitBuilding = true;
     group.add(pit);
     const win = box(16.2, 2, len, glass);
     win.position.set(pit.position.x, p.y + 6.5, pit.position.z);
     win.rotation.y = yaw;
+    win.userData.pitBuilding = true;
     group.add(win);
   }
 

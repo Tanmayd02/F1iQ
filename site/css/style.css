@@ -665,3 +665,10 @@ body.no-scroll { overflow: hidden; }
   .d-pitbtn { padding: 7px 10px; }
   .d-nexttyre { width: 30px; }
 }
+.drive-stage.no-touch .g-steer, .drive-stage.no-touch .g-pedals { display: none; }
+.drive-stage.no-touch .d-pit { bottom: 14px; right: 14px; }
+.drive-stage.no-touch .d-tyre { bottom: 14px; left: 14px; }
+.drive-stage.no-touch .d-pitbtn::after { content: " (P)"; opacity: .6; font-weight: 700; }
+@media (max-height: 500px) and (orientation: landscape) {
+  .d-pit { left: 8px; right: auto; top: auto; bottom: 96px; transform: none; }
+}
