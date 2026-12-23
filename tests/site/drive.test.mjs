@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { prepareTrack, newCar, stepCar, botInput, progress } from "../../site/js/games/drivecore.js";
+import { prepareTrack, newCar, stepCar, botInput, progress, drsZones, inZone } from "../../site/js/games/drivecore.js";
 
 const base = new URL("../../site/data/", import.meta.url);
 const races = [["2025", "13"], ["2025", "08"], ["2025", "17"], ["2025", "21"]].filter(([s, r]) => existsSync(new URL(`${s}/${r}/quali.json`, base)));
@@ -31,3 +31,23 @@ for (const [season, round] of races) {
     assert.ok(lapTime > lap.lap_time * 0.97 && lapTime < lap.lap_time * 1.16, `lap ${lapTime} vs pole ${lap.lap_time}`);
   });
 }
+
+test("DRS zones sit on the long straights and DRS raises top speed", () => {
+  const [season, round] = races[0] || [];
+  if (!season) return;
+  const quali = JSON.parse(readFileSync(new URL(`${season}/${round}/quali.json`, base)));
+  const track3d = JSON.parse(readFileSync(new URL(`${season}/${round}/track3d.json`, base)));
+  const lap = Object.values(quali.laps).sort((a, b) => a.lap_time - b.lap_time)[0];
+  const track = prepareTrack(track3d, lap);
+  const zones = drsZones(track);
+  assert.ok(zones.length >= 1 && zones.length <= 3);
+  for (const z of zones) {
+    assert.ok(z.length >= 200, "zone is a real straight");
+    const mid = (z.from + z.length / 2) % track.length;
+    assert.ok(inZone(z, mid));
+    assert.ok(track.vmax[track.indexAt(mid)] >= 95, "no corner inside a zone");
+  }
+  const top = (dragCut) => { const car = { v: 70, x: 0, z: 0, heading: 0 }; for (let i = 0; i < 6000; i += 1) car.v = Math.max(0, car.v + (stepFree(car.v, dragCut)) / 120); return car.v; };
+  const stepFree = (v, dragCut) => { const c = newCar(track, zones[0].from, 0, v); stepCar(c, { throttle: true, dragCut }, track, 1 / 120); return (c.v - v) * 120; };
+  assert.ok(top(0.3) > top(0) + 3, "DRS adds top speed");
+});
