@@ -101,8 +101,13 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "" };
-  try { Object.assign(settings, JSON.parse(localStorage.getItem(storeKey) || "{}")); } catch { /* ignore */ }
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "" };
+  try {
+    const saved = JSON.parse(localStorage.getItem(storeKey) || "{}");
+    // Driving aids now start off; earlier saved settings had them on by default
+    if (!saved.aidsV2) { delete saved.assist; saved.aidsV2 = true; }
+    Object.assign(settings, saved);
+  } catch { /* ignore */ }
   if (quali) Object.assign(settings, { laps: 1, cars: 2, wear: 0, weather: "dry", tyre: "SOFT" });
   // Online race with friends, if there is one. It carries on across circuit changes.
   let net = quali ? null : currentSession();
@@ -356,6 +361,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // its own tarmac, and a row of team garages where the stops happen.
   const oldPits = trackGroup.children.filter((c) => c.userData.pitBuilding);
   let pitSide = -1; const garageAlong = {};
+  let pitLaneAt = () => pitSide * 11.0; // the pit lane's centre at a distance from the line
   if (oldPits.length) {
     const o = road.locate(oldPits[0].position.x, oldPits[0].position.z);
     if (Math.abs(o.along) < 400 || Math.abs(o.along - road.length) < 400) pitSide = Math.sign(o.offset) || -1;
@@ -363,11 +369,24 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   {
     const along0 = -300; const along1 = 230; const step = 4;
+    // Pit entry and exit: the lane peels away from the track edge and widens over
+    // 90 m at the start, and narrows back into the track over 90 m at the end.
+    const ENTRY = 90; const EXIT = 90;
+    const blend = (d) => {
+      const t = d < along0 + ENTRY ? (d - along0) / ENTRY : d > along1 - EXIT ? (along1 - d) / EXIT : 1;
+      const k = Math.max(0, Math.min(1, t));
+      return k * k * (3 - 2 * k);
+    };
+    const laneInner = (d) => 6.3 + (7.9 - 6.3) * blend(d);
+    const laneOuter = (d) => 8.6 + (15.2 - 8.6) * blend(d);
+    pitLaneAt = (d) => pitSide * Math.min(11.0, (laneInner(d) + laneOuter(d)) / 2);
     const ribbonAt = (inner, outer, from, to, lift) => {
       const pos = []; const idx = []; const uv = [];
+      const fi = typeof inner === "function" ? inner : () => inner;
+      const fo = typeof outer === "function" ? outer : () => outer;
       let k = 0;
       for (let d = from; d <= to; d += step, k += 1) {
-        const a = road.posAt(d, pitSide * inner); const b = road.posAt(d, pitSide * outer);
+        const a = road.posAt(d, pitSide * fi(d)); const b = road.posAt(d, pitSide * fo(d));
         pos.push(a.x, a.y + lift, a.z, b.x, b.y + lift, b.z);
         uv.push(0, (d - from) / 13, 1, (d - from) / 13);
         if (d + step <= to) { const j = k * 2; idx.push(j, j + 1, j + 2, j + 1, j + 3, j + 2); }
@@ -378,11 +397,40 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       g.setIndex(idx); g.computeVertexNormals();
       return g;
     };
-    const lane = new THREE.Mesh(ribbonAt(7.9, 15.2, along0, along1, 0.07), new THREE.MeshStandardMaterial({ map: asphaltTexture(true), roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
+    const lane = new THREE.Mesh(ribbonAt(laneInner, laneOuter, along0, along1, 0.07), new THREE.MeshStandardMaterial({ map: asphaltTexture(true), roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
     lane.receiveShadow = true; scene.add(lane);
     // White lines: the pit lane edge, and the fast lane / working lane split
     const lineMat = new THREE.MeshStandardMaterial({ color: "#f2f2f2", roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
-    scene.add(new THREE.Mesh(ribbonAt(8.0, 8.2, along0 + 30, along1 - 20, 0.08), lineMat));
+    scene.add(new THREE.Mesh(ribbonAt((d) => laneInner(d) + 0.1, (d) => laneInner(d) + 0.3, along0 + 8, along1 - 8, 0.08), lineMat));
+    scene.add(new THREE.Mesh(ribbonAt((d) => laneOuter(d) - 0.3, (d) => laneOuter(d) - 0.1, along0 + 8, along1 - 8, 0.08), lineMat));
+    // Speed limit lines across the lane where the limiter starts and ends
+    for (const d of [along0 + ENTRY + 10, along1 - EXIT - 10]) scene.add(new THREE.Mesh(ribbonAt(7.9, 15.2, d, d + 0.8, 0.085), lineMat));
+    // Entry and exit boards and orange bollards on the gore between track and lane
+    const board = (text, d) => {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 128;
+      const g = c.getContext("2d"); g.fillStyle = "#1a1d24"; g.fillRect(0, 0, 256, 128);
+      g.fillStyle = "#ffffff"; g.font = "900 52px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 128, 56);
+      g.fillStyle = "#ffcc00"; g.fillRect(0, 108, 256, 20);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      const q = road.posAt(d, pitSide * 17.5);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, side: THREE.DoubleSide }));
+      m.position.set(q.x, q.y + 2.6, q.z); m.rotation.y = q.heading + Math.PI; scene.add(m);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.2, 8), new THREE.MeshStandardMaterial({ color: "#888", metalness: 0.6, roughness: 0.4 }));
+      pole.position.set(q.x, q.y + 1.1, q.z); scene.add(pole);
+    };
+    board("PIT IN", along0 - 20);
+    board("PIT OUT", along1 - EXIT + 20);
+    const bollardMat = new THREE.MeshStandardMaterial({ color: "#ff7a1a", roughness: 0.5 });
+    const bollards = [];
+    for (let d = along0 + 20; d < along0 + ENTRY + 30; d += 6) {
+      const q = road.posAt(d, pitSide * (laneInner(d) - 0.35));
+      bollards.push(new THREE.CylinderGeometry(0.12, 0.16, 0.8, 8).translate(q.x, q.y + 0.4, q.z));
+    }
+    for (let d = along1 - EXIT - 30; d < along1 - 20; d += 6) {
+      const q = road.posAt(d, pitSide * (laneInner(d) - 0.35));
+      bollards.push(new THREE.CylinderGeometry(0.12, 0.16, 0.8, 8).translate(q.x, q.y + 0.4, q.z));
+    }
+    if (bollards.length) { const bm = new THREE.Mesh(THREE.mergeGeometries(bollards), bollardMat); bm.castShadow = true; scene.add(bm); }
     scene.add(new THREE.Mesh(ribbonAt(12.9, 13.05, -120, 120, 0.08), lineMat));
     // Pit wall: a low concrete wall with a fence on top, open at the entry and exit
     const wallMat = new THREE.MeshStandardMaterial({ color: "#d9dce2", roughness: 0.8 });
@@ -431,6 +479,80 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       scene.add(box);
     });
   }
+
+  // Pit crews: a dozen people in team colours who run out and change the tyres
+  // while a car is stopped at its garage.
+  const crewPool = [];
+  const crewMats = new Map();
+  const crewMat = (color) => {
+    if (!crewMats.has(color)) crewMats.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
+    return crewMats.get(color);
+  };
+  const darkSuit = new THREE.MeshStandardMaterial({ color: "#1b1d22", roughness: 0.8 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: "#f2f2f2", roughness: 0.3, metalness: 0.1 });
+  const toolMat = new THREE.MeshStandardMaterial({ color: "#2a2d33", metalness: 0.6, roughness: 0.35 });
+  const tyreMat = new THREE.MeshStandardMaterial({ color: "#141414", roughness: 0.85 });
+  const person = (mat) => {
+    const p = new THREE.Group();
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.8, 0.24).translate(0, 0.4, 0), darkSuit);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.28).translate(0, 0.31, 0), mat);
+    torso.position.y = 0.8;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), helmetMat);
+    head.position.y = 0.62; torso.add(head);
+    const arms = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.12), mat);
+    arms.position.set(0, 0.45, 0.18); torso.add(arms);
+    p.add(legs, torso);
+    [legs, torso, head, arms].forEach((m) => { m.castShadow = true; });
+    p.userData = { torso, legs };
+    return p;
+  };
+  const makeCrew = () => {
+    const g = new THREE.Group(); g.visible = false;
+    const members = [];
+    const add = (x, z, face, role) => {
+      const p = person(darkSuit); p.position.set(x, 0, z); p.rotation.y = face; g.add(p);
+      members.push({ p, role, x, z });
+      if (role === "gun") { const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.5, 8).rotateZ(Math.PI / 2), toolMat); gun.position.set(0, 0.45, 0.35); p.userData.torso.add(gun); }
+      if (role === "tyre") { const t = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.11, 8, 16), tyreMat); t.position.set(0, 0.35, 0.42); p.userData.torso.add(t); p.userData.tyre = t; }
+      return p;
+    };
+    for (const [wx, wz] of [[0.86, 1.78], [-0.86, 1.78], [0.84, -1.6], [-0.84, -1.6]]) {
+      const side = Math.sign(wx);
+      add(wx + side * 0.75, wz, -side * Math.PI / 2, "gun");
+      add(wx + side * 1.25, wz + 0.75, -side * Math.PI / 2 + side * 0.4, "tyre");
+      add(wx + side * 1.25, wz - 0.75, -side * Math.PI / 2 - side * 0.4, "tyre");
+    }
+    add(0, 3.7, Math.PI, "jack"); add(0, -3.3, 0, "jack");
+    add(2.6, 4.2, Math.PI * 0.8, "lolli");
+    g.userData.members = members;
+    scene.add(g);
+    return g;
+  };
+  /** Show crews at the cars that are stopped: [{ model, color, t (seconds into the stop) }]. */
+  const updateCrews = (stops, time) => {
+    while (crewPool.length < stops.length) crewPool.push(makeCrew());
+    crewPool.forEach((g, i) => {
+      const s = stops[i];
+      g.visible = !!s;
+      if (!s) return;
+      g.position.copy(s.model.position); g.position.y -= 0.08;
+      g.rotation.y = s.model.rotation.y;
+      const mat = crewMat(s.color);
+      g.userData.members.forEach((m, k) => {
+        const torso = m.p.userData.torso;
+        if (torso.material !== mat) { torso.material = mat; torso.children.forEach((c) => { if (c.geometry.type === "BoxGeometry") c.material = mat; }); }
+        // Run in from a step away during the first moment, then work
+        const arrive = Math.min(1, s.t / 0.35);
+        const out = Math.sign(m.x || 1) * (1 - arrive) * 1.5;
+        m.p.position.x = m.x + out;
+        const crouch = m.role === "gun" || m.role === "jack" ? 0.35 : 0.1;
+        m.p.userData.legs.scale.y = 1 - crouch;
+        torso.position.y = 0.8 * (1 - crouch) + Math.sin(time * 22 + k) * 0.02;
+        torso.rotation.x = crouch * 0.9;
+        if (m.p.userData.tyre) m.p.userData.tyre.visible = m.z > m.p.position.z ? s.t < 1.0 : s.t > 0.9; // old tyre off, new tyre on
+      });
+    });
+  };
 
   // Start-light gantry just ahead of the grid: five pods of red lights facing the cars
   const start = road.posAt(4);
@@ -888,7 +1010,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const r = remotes.find((o) => o.id === id); const snap = unpackCar(packed);
     if (!r || !snap || (r.snap && snap.t <= r.snap.t)) return;
     r.snap = snap; r.packed = packed;
-    r.tyre.compound = snap.tyre; r.pit = snap.pit ? { state: "net" } : null; r.used = snap.used; r.best = snap.best;
+    r.tyre.compound = snap.tyre; r.pit = snap.pit ? (r.pit?.state === "net" ? r.pit : { state: "net" }) : null; r.used = snap.used; r.best = snap.best;
     if (snap.finished && !r.finished) { addFinisher(r, snap.finished); say(`${r.name} finishes P${finishOrder.indexOf(r) + 1}`); }
   };
   const netMessage = (m, from) => {
@@ -928,7 +1050,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       for (const [id, packed] of Object.entries(m.cars || {})) if (id !== net.id) gotCar(id, packed);
       rivals.forEach((r, i) => {
         const o = list[i];
-        r.tyre.compound = o.tyre; r.tyre.wear = o.wear; r.used = o.used; r.best = o.best; r.pit = o.pit ? { state: "net" } : null;
+        r.tyre.compound = o.tyre; r.tyre.wear = o.wear; r.used = o.used; r.best = o.best; r.pit = o.pit ? (r.pit?.state === "net" ? r.pit : { state: "net" }) : null;
         if (o.finished && !r.finished) addFinisher(r, o.finished);
       });
     }
@@ -1344,9 +1466,9 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       }
       if (r.pitPlan && !r.pit && along > road.length - PIT_IN && along < road.length - PIT_IN + 80) { r.pit = { state: "in" }; r.laneTarget = RIVAL_PIT_LANE; }
       if (r.pit) {
-        r.laneTarget = RIVAL_PIT_LANE;
+        r.laneTarget = pitLaneAt(signedAlong(along)) + pitSide * 0.4;
         r.lane += Math.max(-dt * 2.2, Math.min(dt * 2.2, r.laneTarget - r.lane));
-        if (r.pit.state === "in" && signedAlong(along) >= stopAt(r.code) && signedAlong(along) > -250) { r.pit.state = "stop"; r.pit.t = 2.2 + Math.random() * 1.0; r.v = 0; }
+        if (r.pit.state === "in" && signedAlong(along) >= stopAt(r.code) && signedAlong(along) > -250) { r.pit.state = "stop"; r.pit.t = 2.2 + Math.random() * 1.0; r.pit.total = r.pit.t; r.v = 0; }
         if (r.pit.state === "stop") {
           r.v = 0; r.pit.t -= dt;
           if (r.pit.t <= 0) { r.tyre = { compound: r.pitPlan, wear: 0 }; r.used.push(r.pitPlan); r.stops += 1; r.pitPlan = null; r.pit.state = "out"; }
@@ -1557,7 +1679,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         if (phase === "done") control = { throttle: pc.v < 25, brake: pc.v > 30, steer: 0, assist: true, gripMul };
         else if (player.pit) {
           // The pit limiter drives the car down the pit lane
-          const bot = botInput(pc, road, PIT_LANE, gripMul);
+          const bot = botInput(pc, road, pitLaneAt(signedAlong(pc.along)), gripMul);
           control = { throttle: pc.v < PIT_SPEED - 0.5, brake: pc.v > PIT_SPEED + 1.5, steer: bot.steer, assist: false, gripMul, inPit: true };
         } else control = { throttle: input.throttle || !!pad?.throttle, brake: input.brake || !!pad?.brake, steer: steerValue, assist: settings.assist, dragCut, gripMul };
         const ev = stepCar(pc, control, road, dt / sub);
@@ -1708,6 +1830,20 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       } else els.delta.className = "d-delta";
     }
     if (now - lastMsg > 1500 && phase !== "wait") els.msg.classList.remove("show");
+    {
+      // Pit crews at every car stopped in the pits. Other players' cars only say they
+      // are in the pit lane, so a stop is when one of them is standing still there.
+      const stops = [];
+      if (player?.pit?.state === "stop") stops.push({ model: player.model, color: scheme(settings.team).base, t: player.pit.total - player.pit.t });
+      for (const r of others()) {
+        if (r.pit?.state === "stop") stops.push({ model: r.model, color: scheme(r.code).base, t: (r.pit.total ?? 3) - r.pit.t });
+        else if (r.pit?.state === "net" && (r.car?.v ?? r.v ?? 1) < 1) {
+          r.pit.since ??= now;
+          stops.push({ model: r.model, color: scheme(r.code).base, t: (now - r.pit.since) / 1000 });
+        }
+      }
+      updateCrews(stops, now / 1000);
+    }
     renderer.render(scene, camera);
     frame = requestAnimationFrame(tick);
   };

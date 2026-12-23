@@ -9,7 +9,7 @@
 import { MAX_PLAYERS, cleanCode, cleanName, cleanRules, createClock, makeCode } from "./netplay.js";
 
 const PREFIX = "f1iq-race-";
-const VERSION = 1; // raise when messages change, so old and new pages don't mix
+const VERSION = 2; // raise when messages or handling change, so old and new pages don't mix
 const LOST_IN_RACE = 8000; const LOST_IN_LOBBY = 90000; // ms without a word
 const FIND_FOR = 60000; // how long a guest keeps looking for the host
 
