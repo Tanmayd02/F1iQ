@@ -14,6 +14,8 @@ import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
+import { currentSession, openSession } from "./multiplayer.js";
+import { MAX_PLAYERS, SEND_EVERY, cleanCode, cleanGrid, cleanRules, followCar, followRival, makeGrid, packCar, packRival, unpackCar, unpackRival } from "./netplay.js";
 
 const PACE = { easy: 0.9, normal: 0.95, hard: 1.0 };
 const INTRO = 8; // seconds of circuit flyover before the start
@@ -99,7 +101,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM" };
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "" };
   try {
     const saved = JSON.parse(localStorage.getItem(storeKey) || "{}");
     // Driving aids now start off; earlier saved settings had them on by default
@@ -107,7 +109,16 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     Object.assign(settings, saved);
   } catch { /* ignore */ }
   if (quali) Object.assign(settings, { laps: 1, cars: 2, wear: 0, weather: "dry", tyre: "SOFT" });
-  const saveSettings = () => localStorage.setItem(storeKey, JSON.stringify(settings));
+  // Online race with friends, if there is one. It carries on across circuit changes.
+  let net = quali ? null : currentSession();
+  const RACE_RULES = Object.keys(cleanRules());
+  const stored = () => { try { return JSON.parse(localStorage.getItem(storeKey) || "{}"); } catch { return {}; } };
+  const saveSettings = () => {
+    const out = { ...settings };
+    // As a guest you race by the host's settings: keep your own for later
+    if (net && !net.isHost) { const mine = cleanRules(stored()); for (const k of RACE_RULES) out[k] = mine[k]; }
+    localStorage.setItem(storeKey, JSON.stringify(out));
+  };
   const raceName = races.find((r) => r.season === season && r.round === round)?.name || "Grand Prix";
 
   // The game screen, with a loading screen until the world is built
@@ -148,7 +159,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         <div class="stage-tools ghost-tools"><button class="tool" id="t-snd" title="Sound on or off">🔊</button><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button><button class="tool" id="t-menu" title="Menu">☰</button></div>
       </div>
       <div id="garage"></div>
-      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
+      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). To race your friends, pick <b>Race friends online</b> and send them the link or the race code. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
     </div>`;
   const stage = target.querySelector("#stage");
   stage.classList.toggle("quali-mode", quali);
@@ -583,7 +594,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
 
   // ------------------------------------------------------------ race state
   let player; let rivals = []; let carObjects = [];
-  let phase = "ready"; // ready (menu), intro (flyover), lights, run, done
+  let remotes = []; // the other people in an online race
+  const others = () => (remotes.length ? [...rivals, ...remotes] : rivals);
+  let raceId = 0; let goTime = 0; // online: which race this is, and lights out on the host's clock (ms)
+  let lastSnap = null; let sendIn = 0; let waiting = null;
+  let borrowed = false; // racing by the host's settings: put your own back afterwards
+  let phase = "ready"; // ready (menu), wait (online: others are loading), intro (flyover), lights, run, done
   let introT = 0; let throttleLevel = 0; let lastLap = null;
   let flyingFrom = null; // quali: race time when the flying lap started
   const ghostKey = () => `ghost-${season}-${round}-${settings.ghost}`;
@@ -643,11 +659,17 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     for (const o of carObjects) scene.remove(o);
     carObjects = [];
   };
-  const setup = () => {
+  /** Put the cars on the grid. `plan` is an online race: { grid, wet, players }. */
+  const setup = (plan = null) => {
+    if (!net && borrowed) { const mine = cleanRules(stored()); for (const k of RACE_RULES) settings[k] = mine[k]; borrowed = false; }
     disposeCars();
-    const field = quali ? [settings.ghost] : order.filter((c) => c !== settings.team).slice(0, Math.max(1, settings.cars - 1));
-    const slots = field.length + 1;
-    const playerSlot = quali ? 1 : settings.grid === "pole" ? 0 : settings.grid === "middle" ? Math.floor(slots / 2) : slots - 1;
+    clearTimeout(waiting);
+    const field = plan ? plan.grid.filter((g) => g.code).map((g) => g.code)
+      : quali ? [settings.ghost] : order.filter((c) => c !== settings.team).slice(0, Math.max(1, settings.cars - 1));
+    const slots = plan ? plan.grid.length : field.length + 1;
+    const playerSlot = plan ? plan.grid.findIndex((g) => g.id === net.id)
+      : quali ? 1 : settings.grid === "pole" ? 0 : settings.grid === "middle" ? Math.floor(slots / 2) : slots - 1;
+    const slotOf = (i) => (plan ? plan.grid.findIndex((g) => g.code === field[i]) : i >= playerSlot ? i + 1 : i);
     // In qualifying you start from the pit exit side, 350 m before the line.
     const slotAlong = (k) => (quali ? -350 : slotCentre(k));
     const slotLane = (k) => (quali ? 0 : k % 2 === 0 ? GRID_LANE : -GRID_LANE);
@@ -657,14 +679,14 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const pModel = makeCar(scheme(settings.team), "#e10600", { number: race.drivers?.[settings.team]?.number }, true);
     pModel.add(contactShadow());
     scene.add(pModel); carObjects.push(pModel);
-    wet = quali ? null : buildWeather(); wetNow = wet ? wet[1] : 0;
+    wet = plan ? plan.wet : quali ? null : buildWeather(); wetNow = wet ? wet[1] : 0;
     const startTyre = !isSlick(settings.tyre) || !wet || wet[1] < 0.18 ? settings.tyre : bestTyre(wet[1], "MEDIUM");
     player = { code: "YOU", car: pCar, model: pModel, finished: null, tyre: { compound: startTyre, wear: 0 }, stops: 0, pit: null, used: [startTyre] };
     nextTyre = startTyre === "HARD" ? "MEDIUM" : "HARD"; boxCalled = false;
     // Rivals in grid order (fastest first), skipping the player's slot
     const pace = PACE[settings.level];
     rivals = field.map((code, i) => {
-      const k = i >= playerSlot ? i + 1 : i;
+      const k = slotOf(i);
       const lap = laps[code];
       const L = lap.d[lap.d.length - 1];
       const model = makeCar(scheme(code), "#e8e8e8", { number: race.drivers?.[code]?.number, lod: "high" }, false);
@@ -687,6 +709,22 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         tyre: { compound: wet && wet[1] > 0.18 ? bestTyre(wet[1]) : (i < 10 ? (Math.random() < 0.6 ? "MEDIUM" : "SOFT") : (Math.random() < 0.5 ? "HARD" : "MEDIUM")), wear: 0 }, stops: 0, pit: null, used: [], defendT: 0, pitPlan: null, pitAt: 0.8 + Math.random() * 0.25, wearMul: 0.9 + Math.random() * 0.2, gamble: Math.random() * 0.06 };
     });
     rivals.forEach((r) => r.used.push(r.tyre.compound));
+    // The other players, each in the car they picked
+    remotes = (plan?.players || []).filter((p) => p.id !== net.id).map((p) => {
+      const k = plan.grid.findIndex((g) => g.id === p.id);
+      const team = laps[p.team] ? p.team : order[0];
+      const car = newCar(road, slotAlong(k), slotLane(k), 0);
+      car.progress = progress(car, road);
+      const model = makeCar(scheme(team), "#e8e8e8", { number: race.drivers?.[team]?.number, lod: "high" }, false);
+      model.add(contactShadow());
+      const tag = labelSprite(p.name.length > 6 ? `${p.name.slice(0, 5)}…` : p.name, "#ffd400");
+      tag.material.sizeAttenuation = true; tag.material.depthTest = true;
+      tag.scale.set(1.9, 0.71, 1); tag.position.y = 1.95;
+      model.add(tag);
+      scene.add(model); carObjects.push(model);
+      return { id: p.id, human: true, name: p.name, code: team, car, v: 0, lane: slotLane(k), hint: car.hint, model, tag, snap: null, tyre: { compound: "MEDIUM", wear: 0 }, pit: null, finished: null, best: null, used: [] };
+    });
+    lastSnap = null; sendIn = 0;
     if (quali) { rivals[0].d = 0; rivals[0].ghostT = laps[settings.ghost].t.map((t) => t - laps[settings.ghost].t[0]); }
     phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null; flyingFrom = null;
     drsZone = null; drsEligible = false; drsOpen = false; drsWanted = false; tow = 0; lightsShown = 0;
@@ -697,7 +735,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     setLights(0);
     drawMapBase();
     placeAll(0);
-    showMenu("main");
+    if (plan) {
+      phase = "wait";
+      els.overlay.classList.remove("show"); stage.classList.remove("menu-open");
+    } else showMenu(net ? "lobby" : "main");
   };
   const restart = () => setup();
 
@@ -706,14 +747,69 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
 
   const summary = () => (quali
     ? `Ghost: ${name(settings.ghost)}, ${lapTime(laps[settings.ghost].lap_time)} · aids ${settings.assist ? "on" : "off"}`
-    : `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals · ${{ dry: "dry", real: wasWet ? "real weather (rain)" : "real weather (dry)", showers: "showers" }[settings.weather]} · tyre wear ${["off", "normal", "fast"][settings.wear]} · aids ${settings.assist ? "on" : "off"}`);
+    : `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${net ? (settings.onlineCars ? `${settings.onlineCars} cars` : "just the players") : `${settings.cars} cars`} · ${settings.level} rivals · ${{ dry: "dry", real: wasWet ? "real weather (rain)" : "real weather (dry)", showers: "showers" }[settings.weather]} · tyre wear ${["off", "normal", "fast"][settings.wear]} · aids ${settings.assist ? "on" : "off"}`);
   const option = (id, label, values, current) => `<label>${label}<select id="${id}">${values.map(([v, t]) => `<option value="${v}" ${String(v) === String(current) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+  let notice = ""; let menuView = "main";
+  const teamName = (c) => `${race.drivers?.[c]?.team || c} (${c})`;
+  const lobbyHtml = () => {
+    if (net.status !== "open") {
+      return `
+        <div class="d-menu-card">
+          <div class="d-menu-tag">Race friends online</div>
+          <h2>${net.isHost ? "Opening your race" : `Looking for race ${esc(net.code)}`}</h2>
+          <p class="d-menu-sub">${net.isHost ? "This takes a few seconds." : "The host needs to have the race open on their screen."}</p>
+          <button class="d-menu-link" id="n-leave">Cancel</button>
+        </div>`;
+    }
+    const loading = net.players.filter((p) => p.at !== net.track);
+    const taken = new Set(net.players.filter((p) => p.id !== net.id).map((p) => p.team));
+    const waitFor = net.players.length < 2 ? "Waiting for a friend to join" : loading.length ? `Waiting for ${esc(loading.map((p) => p.name).join(", "))} to load` : "";
+    return `
+      <div class="d-menu-card">
+        <div class="d-menu-tag">${esc(race.name)}</div>
+        <div class="d-code"><span>Race code<b>${esc(net.code)}</b></span><button class="d-menu-btn" id="n-share">${navigator.share && mobile ? "Send link" : "Copy link"}</button></div>
+        <ul class="d-players">${net.players.map((p) => `<li><i class="d-dot" style="background:${race.drivers?.[p.team]?.color || "#888"}"></i><b>${esc(p.name)}</b><small>${p.id === net.id ? "you" : p.at === net.track ? "ready" : "loading"}</small></li>`).join("")}</ul>
+        <div class="d-settings">${option("n-team", "Your car", order.filter((c) => !taken.has(c)).map((c) => [c, teamName(c)]), net.me().team)}</div>
+        <p class="d-menu-sub">${esc(summary())}</p>
+        ${net.isHost ? `
+        <button class="d-menu-btn primary" id="n-go" ${waitFor ? "disabled" : ""}>${waitFor || "Start the race"}</button>
+        <div class="d-two"><button class="d-menu-btn" data-view="circuits">Circuit</button><button class="d-menu-btn" data-view="settings">Settings</button></div>`
+      : '<button class="d-menu-btn primary" disabled>Waiting for the host to start</button><button class="d-menu-btn" data-view="settings">Settings</button>'}
+        <button class="d-menu-link" id="n-leave">Leave</button>
+      </div>`;
+  };
   const showMenu = (view) => {
-    phase = "ready";
+    if (view !== "racemenu") phase = "ready";
+    menuView = view;
     stage.classList.add("menu-open");
     const b = best(quali ? ghostKey() : `drive-${season}-${round}`);
     let html = "";
-    if (view === "circuits") {
+    if (view === "online") {
+      const code = cleanCode(ghostArg);
+      html = `
+        <div class="d-menu-card">
+          <div class="d-menu-tag">Race friends online</div>
+          ${notice ? `<p class="d-net-error">${esc(notice)}</p>` : ""}
+          <div class="d-settings"><label>Your name<input id="n-name" maxlength="12" autocomplete="off" placeholder="Name" value="${esc(settings.name)}"></label></div>
+          <div class="d-settings"><label>Race code<input id="n-code" class="d-code-in" maxlength="200" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" value="${esc(code)}"></label></div>
+          <button class="d-menu-btn ${code ? "primary" : ""}" id="n-join">Join a race</button>
+          <button class="d-menu-btn ${code ? "" : "primary"}" id="n-host">Create a new race</button>
+          <p class="d-menu-hint">Up to ${MAX_PLAYERS} players. Your devices connect straight to each other, so players can see each other's internet address. Race people you know.</p>
+          <button class="d-menu-link" data-view="main">← Back</button>
+        </div>`;
+      notice = "";
+    } else if (view === "lobby" && net) {
+      html = lobbyHtml();
+    } else if (view === "racemenu") {
+      html = `
+        <div class="d-menu-card">
+          <div class="d-menu-tag">Online race</div>
+          <p class="d-menu-sub">The race keeps going while this is open.</p>
+          <button class="d-menu-btn primary" id="n-resume">Back to the race</button>
+          ${net?.isHost ? '<button class="d-menu-btn" id="n-end">End the race for everyone</button>' : ""}
+          <button class="d-menu-link" id="n-leave">Leave the race</button>
+        </div>`;
+    } else if (view === "circuits") {
       html = `
         <div class="d-menu-card wide">
           <div class="d-menu-tag">Choose a circuit</div>
@@ -726,14 +822,14 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           <div class="d-menu-tag">Settings</div>
           <div class="d-settings">
             ${quali ? option("s-ghost", "Ghost", order.map((c, i) => [c, `P${i + 1} ${c} · ${lapTime(laps[c].lap_time)}`]), settings.ghost) : `
-            ${option("s-team", "Your team", order.map((c) => [c, `${race.drivers?.[c]?.team || c} (${c})`]), settings.team)}
-            ${option("s-laps", "Laps", [1, 3, 5, 10, 15, 20].map((n) => [n, String(n)]), settings.laps)}
-            ${option("s-weather", "Weather", [["dry", "Dry"], ["real", wasWet ? "Real weather (it rained)" : "Real weather (it was dry)"], ["showers", "Random showers"]], settings.weather)}
+            ${net ? "" : option("s-team", "Your team", order.map((c) => [c, teamName(c)]), settings.team)}
             ${option("s-tyre", "Start tyre", ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"].map((c) => [c, COMPOUNDS[c].name]), settings.tyre)}
+            ${net && !net.isHost ? "" : `${option("s-laps", "Laps", [1, 3, 5, 10, 15, 20].map((n) => [n, String(n)]), settings.laps)}
+            ${option("s-weather", "Weather", [["dry", "Dry"], ["real", wasWet ? "Real weather (it rained)" : "Real weather (it was dry)"], ["showers", "Random showers"]], settings.weather)}
             ${option("s-wear", "Tyre wear", [["0", "Off"], ["1", "Normal"], ["2", "Fast (more pit stops)"]], String(settings.wear))}
             ${option("s-level", "Rivals", Object.keys(PACE).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), settings.level)}
             ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
-            ${option("s-cars", "Cars", [6, 10, 20].map((n) => [n, String(n)]), settings.cars)}`}
+            ${option("s-cars", "Cars", [...(net ? [[0, "Just the players"]] : []), ...[6, 10, 20].map((n) => [n, String(n)])], net ? settings.onlineCars : settings.cars)}`}`}
             ${option("s-assist", "Driving aids", [["1", "On (brakes for corners, opens DRS)"], ["0", "Off"]], settings.assist ? "1" : "0")}
             ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : ""}
           </div>
@@ -748,6 +844,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           <p class="d-menu-sub">${esc(summary())}</p>
           ${b ? `<p class="d-menu-sub">Your best here: ${esc(b.label)}</p>` : ""}
           <button class="d-menu-btn primary" id="startbtn">${quali ? "Start your lap" : "Start the race"}</button>
+          ${quali ? "" : '<button class="d-menu-btn" data-view="online">Race friends online</button>'}
           <button class="d-menu-btn" data-view="circuits">Choose a circuit</button>
           <button class="d-menu-btn" data-view="settings">Settings</button>
           <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : (quali ? "↑ gas · ↓ brake · ← → steer · E DRS · Enter to start" : "↑ gas · ↓ brake · ← → steer · E DRS · P box · T pick tyre · Enter to start")}</p>
@@ -755,17 +852,27 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     }
     els.overlay.innerHTML = html;
     els.overlay.classList.add("show");
+    onlineButtons(html);
     els.overlay.querySelector("#startbtn")?.addEventListener("click", startIntro);
-    els.overlay.querySelectorAll("[data-go]").forEach((btn) => btn.addEventListener("click", () => { location.hash = `${route}${btn.dataset.go}`; }));
+    els.overlay.querySelectorAll("[data-go]").forEach((btn) => btn.addEventListener("click", () => {
+      if (net && btn.dataset.go === `${season}/${round}`) { showMenu("lobby"); return; }
+      if (net) net.setRace({ track: btn.dataset.go });
+      location.hash = `${route}${btn.dataset.go}`;
+    }));
     els.overlay.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", () => {
       if (btn.dataset.view === "apply") {
         const v = (id) => els.overlay.querySelector(`#${id}`).value;
-        if (quali) Object.assign(settings, { ghost: v("s-ghost"), team: v("s-ghost"), assist: v("s-assist") === "1" });
+        if (net) {
+          Object.assign(settings, { tyre: v("s-tyre"), assist: v("s-assist") === "1" });
+          if (net.isHost) Object.assign(settings, { laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), onlineCars: Number(v("s-cars")), weather: v("s-weather"), wear: Number(v("s-wear")) });
+        } else if (quali) Object.assign(settings, { ghost: v("s-ghost"), team: v("s-ghost"), assist: v("s-assist") === "1" });
         else Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1", weather: v("s-weather"), tyre: v("s-tyre"), wear: Number(v("s-wear")) });
         if (mobile) settings.steering = v("s-steer");
-        saveSettings(); setup(); return;
+        saveSettings();
+        if (net?.isHost) net.setRace({ rules: settings });
+        setup(); return;
       }
-      showMenu(btn.dataset.view);
+      showMenu(net && btn.dataset.view === "main" ? "lobby" : btn.dataset.view);
     }));
   };
   const startIntro = () => {
@@ -784,24 +891,209 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   };
   const skipIntro = () => { if (phase === "intro") startLights(); };
   stage.addEventListener("pointerdown", (e) => { if (!e.target.closest("button, select, .d-menu-card")) skipIntro(); });
-  target.querySelector("#t-menu").addEventListener("click", (e) => { e.stopPropagation(); setup(); });
+  target.querySelector("#t-menu").addEventListener("click", (e) => { e.stopPropagation(); if (net?.racing) showMenu("racemenu"); else setup(); });
 
+  // ------------------------------------------------------------ online race
+  const here = `${season}/${round}`;
+  const syncRules = () => { if (net) Object.assign(settings, net.rules); };
+  const readied = new Set();
+  const attach = () => {
+    net.onChange = netChanged; net.onMessage = netMessage;
+    if (net.isHost && net.track !== here) net.setRace({ track: here });
+    net.update({ team: laps[net.me().team] ? net.me().team : "", at: here });
+  };
+  const join = (options) => {
+    settings.name = els.overlay.querySelector("#n-name").value.trim().slice(0, 12); saveSettings();
+    net = openSession({ ...options, name: settings.name || "Driver", team: settings.team, rules: settings, track: here });
+    attach();
+    showMenu("lobby");
+  };
+  const leave = () => { net?.close(); };
+  const invite = () => `${location.origin}${location.pathname}${route}${here}/${net.code}`;
+  const onlineButtons = () => {
+    const on = (id, fn) => els.overlay.querySelector(`#${id}`)?.addEventListener("click", fn);
+    on("n-host", () => join({ host: true }));
+    on("n-join", () => {
+      const code = cleanCode(els.overlay.querySelector("#n-code").value);
+      if (!code) { say("Type the 6 letters and numbers of the race code"); return; }
+      join({ code });
+    });
+    on("n-leave", leave);
+    on("n-resume", () => { els.overlay.classList.remove("show"); stage.classList.remove("menu-open"); });
+    on("n-end", endRace);
+    on("n-go", startOnline);
+    on("n-share", async () => {
+      const url = invite();
+      try {
+        if (navigator.share && mobile) await navigator.share({ title: "F1IQ race", text: `Race me at ${race.name}. Code ${net.code}`, url });
+        else { await navigator.clipboard.writeText(url); say("Link copied. Send it to your friend"); }
+      } catch (e) { if (e?.name !== "AbortError") say(`Tell your friend the code: ${net.code}`); }
+    });
+    els.overlay.querySelector("#n-team")?.addEventListener("change", (e) => { net.update({ team: e.target.value }); });
+  };
+  const netChanged = () => {
+    if (!net) return;
+    if (net.status === "closed") { netClosed(net.error); return; }
+    syncRules();
+    if (net.status === "open" && !net.isHost && net.track && net.track !== here) {
+      if (races.some((r) => `${r.season}/${r.round}` === net.track)) location.hash = `${route}${net.track}/${net.code}`;
+      return;
+    }
+    // Your car went to someone else, or isn't in this race: take the next free one
+    if (net.status === "open" && !net.me().team) {
+      const taken = new Set(net.players.map((p) => p.team));
+      net.update({ team: (!taken.has(settings.team) && settings.team) || order.find((c) => !taken.has(c)) });
+      return;
+    }
+    if (phase !== "ready") return;
+    if (net.me().team && net.me().team !== settings.team && laps[net.me().team]) { settings.team = net.me().team; setup(); return; }
+    if (menuView === "lobby") {
+      target.querySelector("#lapno").textContent = `1/${settings.laps}`;
+      showMenu("lobby");
+    }
+  };
+  /** The session is over: finish a running race alone, otherwise go back to the menu. */
+  const netClosed = (why) => {
+    const wasGuest = net && !net.isHost;
+    net = null;
+    borrowed = wasGuest;
+    if (why && (phase === "run" || phase === "lights")) {
+      remotes.forEach((r) => scene.remove(r.model)); finishOrder = finishOrder.filter((c) => !c.human); remotes = [];
+      if (wasGuest) for (const r of rivals) { r.laps = Math.floor(r.d / r.L); r.lapStart = raceT; r.laneTarget = r.home; r.pit = r.pit ? { state: "out" } : null; }
+      say("Connection lost. Racing on without your friends");
+      return;
+    }
+    if (phase === "done" && why) { say(why); fillResults(); return; }
+    notice = why || "";
+    setup();
+    if (why) showMenu("online");
+  };
+  const startOnline = () => {
+    const humans = net.players.map((p) => ({ ...p })).sort(() => Math.random() - 0.5);
+    const plan = { grid: makeGrid(humans, order, net.rules), wet: buildWeather(), players: humans };
+    raceId = Math.floor(Math.random() * 1e9);
+    net.racing = true; readied.clear();
+    net.send({ t: "prepare", n: raceId, grid: plan.grid, wet: plan.wet });
+    setup(plan);
+    say("Waiting for everyone");
+    waiting = setTimeout(giveLights, 20000); // don't wait for ever for a slow phone
+    checkReady();
+  };
+  const checkReady = () => { if (phase === "wait" && net?.isHost && net.players.every((p) => p.id === net.id || readied.has(p.id))) giveLights(); };
+  const giveLights = () => {
+    if (phase !== "wait" || !net?.isHost) return;
+    clearTimeout(waiting);
+    const hold = 5.4 + Math.random() * 1.4;
+    const go = net.now() + 1500 + hold * 1000;
+    net.send({ t: "lights", n: raceId, go, hold });
+    onlineLights(go, hold);
+  };
+  const onlineLights = (go, hold) => {
+    audio?.unlock();
+    if (settings.steering === "tilt" && mobile) enableTilt();
+    stage.classList.toggle("tilt", settings.steering === "tilt" && mobile);
+    phase = "lights"; goTime = go; goAt = hold; lightsT = -1.5; lightsShown = 0;
+    target.querySelector("#lights").classList.add("show");
+  };
+  const backToLobby = () => {
+    if (net) net.racing = false;
+    target.querySelector("#lights").classList.remove("show");
+    setup();
+  };
+  const endRace = () => { net.send({ t: "end", n: raceId }); backToLobby(); };
+  const addFinisher = (c, time) => {
+    c.finished = time;
+    if (!finishOrder.includes(c)) finishOrder.push(c);
+    if (net) finishOrder.sort((a, b) => a.finished - b.finished || String(a.code).localeCompare(b.code)); // news can arrive out of order
+  };
+  const gotCar = (id, packed) => {
+    const r = remotes.find((o) => o.id === id); const snap = unpackCar(packed);
+    if (!r || !snap || (r.snap && snap.t <= r.snap.t)) return;
+    r.snap = snap; r.packed = packed;
+    r.tyre.compound = snap.tyre; r.pit = snap.pit ? (r.pit?.state === "net" ? r.pit : { state: "net" }) : null; r.used = snap.used; r.best = snap.best;
+    if (snap.finished && !r.finished) { addFinisher(r, snap.finished); say(`${r.name} finishes P${finishOrder.indexOf(r) + 1}`); }
+  };
+  const netMessage = (m, from) => {
+    if (m.t === "left") {
+      const r = remotes.find((o) => o.id === m.id);
+      if (r) {
+        say(`${r.name} left the race`);
+        // Someone who had already finished keeps their place in the results
+        if (!r.finished) { scene.remove(r.model); remotes = remotes.filter((o) => o !== r); }
+      }
+      if (net?.isHost) setTimeout(checkReady, 0);
+      return;
+    }
+    if (net.isHost) {
+      if (m.n !== raceId) return;
+      if (m.t === "ready") { readied.add(from); checkReady(); }
+      if (m.t === "car") gotCar(from, m.a);
+      return;
+    }
+    if (m.t === "prepare" && Number.isFinite(m.n)) {
+      const grid = cleanGrid(m.grid, net.players.map((p) => p.id), order);
+      if (!grid || !grid.some((g) => g.id === net.id)) { leave(); return; }
+      raceId = m.n; net.racing = true;
+      const wetness = Array.isArray(m.wet) && m.wet.length > 1 ? m.wet.slice(0, 40).map((w) => Math.max(0, Math.min(1, Number(w) || 0))) : null;
+      setup({ grid, wet: wetness, players: net.players.filter((p) => grid.some((g) => g.id === p.id)) });
+      say("Waiting for everyone");
+      net.send({ t: "ready", n: raceId });
+      return;
+    }
+    if (m.n !== raceId) return;
+    if (m.t === "lights" && phase === "wait" && Number.isFinite(m.go) && Number.isFinite(m.hold)) onlineLights(m.go, Math.max(5, Math.min(8, m.hold)));
+    if (m.t === "end") backToLobby();
+    if (m.t === "snap" && Number.isFinite(m.at) && (!lastSnap || m.at > lastSnap.at)) {
+      const list = Array.isArray(m.rivals) ? m.rivals.map(unpackRival) : [];
+      if (list.length !== rivals.length || list.some((r) => !r)) return;
+      lastSnap = { at: m.at, rivals: list, wet: Math.max(0, Math.min(1, Number(m.wet) || 0)) };
+      for (const [id, packed] of Object.entries(m.cars || {})) if (id !== net.id) gotCar(id, packed);
+      rivals.forEach((r, i) => {
+        const o = list[i];
+        r.tyre.compound = o.tyre; r.tyre.wear = o.wear; r.used = o.used; r.best = o.best; r.pit = o.pit ? (r.pit?.state === "net" ? r.pit : { state: "net" }) : null;
+        if (o.finished && !r.finished) addFinisher(r, o.finished);
+      });
+    }
+  };
+  /** Send your own car (and as host everyone else's) to the other players. */
+  const sendCars = (dt) => {
+    sendIn -= dt;
+    if (sendIn > 0) return;
+    sendIn = Math.max(0, sendIn + SEND_EVERY);
+    const mine = packCar(net.now(), player.car, { progress: playerProgress(), tyre: player.tyre.compound, pit: !!player.pit, finished: player.finished, best: bestLap, used: player.used });
+    if (!net.isHost) { net.send({ t: "car", n: raceId, a: mine }); return; }
+    const cars = { [net.id]: mine };
+    for (const r of remotes) if (r.packed) cars[r.id] = r.packed;
+    net.send({ t: "snap", n: raceId, at: Math.round(net.now()), wet: Math.round(wetNow * 100) / 100, cars, rivals: rivals.map(packRival) });
+  };
+  /** Move the cars that are driven somewhere else. */
+  const stepOnline = (dt) => {
+    const now = net ? net.now() : 0;
+    for (const r of remotes) {
+      if (!r.snap || !net) continue;
+      followCar(r.car, r.snap, now, dt);
+      const w = road.locate(r.car.x, r.car.z, r.hint);
+      r.hint = w.index; r.car.y = w.y; r.lane = w.offset; r.v = r.car.v; r.car.braking = r.snap.braking;
+    }
+    if (net && !net.isHost && lastSnap) rivals.forEach((r, i) => followRival(r, lastSnap.rivals[i], lastSnap.at, now, dt));
+  };
+
+  let fillResults = () => {};
   const finishRace = () => {
+    if (phase !== "run") return; // back in the menu already
     phase = "done";
     audio?.cheer();
-    const all = [player, ...rivals];
-    const finished = finishOrder.slice();
-    const rest = all.filter((c) => !c.finished).sort((a, b) => progressOf(b) - progressOf(a));
-    const rows = finished.concat(rest);
-    const pos = rows.indexOf(player) + 1;
-    const winner = finished[0];
-    const label = `P${pos} of ${rows.length}${bestLap ? `, best lap ${lapTime(bestLap)}` : ""}`;
-    submit(`drive-${season}-${round}`, pos * 1000 + (bestLap || 999), label, true);
-    submit("drive-any", -pos, `P${pos} at ${race.name.replace(" Grand Prix", "")}`, false);
     player.best = bestLap;
-    const fastest = rows.filter((c) => c.best).sort((a, b) => a.best - b.best)[0];
-    const gained = (player.startPos || pos) - pos;
-    const gapOf = (c) => {
+    const standings = () => {
+      const finished = finishOrder.slice();
+      const rows = finished.concat([player, ...others()].filter((c) => !c.finished).sort((x, y) => progressOf(y) - progressOf(x)));
+      return { rows, winner: finished[0], pos: rows.indexOf(player) + 1, fastest: rows.filter((c) => c.best).sort((x, y) => x.best - y.best)[0] };
+    };
+    const { rows: atFlag, pos: posAtFlag } = standings();
+    const label = `P${posAtFlag} of ${atFlag.length}${bestLap ? `, best lap ${lapTime(bestLap)}` : ""}`;
+    submit(`drive-${season}-${round}`, posAtFlag * 1000 + (bestLap || 999), label, true);
+    submit("drive-any", -posAtFlag, `P${posAtFlag} at ${race.name.replace(" Grand Prix", "")}`, false);
+    const gapOf = (c, winner) => {
       if (c.finished) return c === winner ? lapTime(c.finished) : `+${(c.finished - winner.finished).toFixed(3)}`;
       // Still running: estimate the gap from the distance left at the car's speed
       const left = Math.max(0, settings.laps * road.length - progressOf(c));
@@ -810,29 +1102,53 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       if (down >= 1 && winner) return `+${down} lap${down > 1 ? "s" : ""}`;
       return `+${(raceT - lead + left / Math.max(c === player ? c.car.v : c.v, 30)).toFixed(1)}`;
     };
-    els.overlay.innerHTML = `
-      <div class="g-card d-results">
-        <div class="d-menu-tag">${esc(race.name)} · ${settings.laps} lap${settings.laps > 1 ? "s" : ""}</div>
-        <h2>${pos === 1 ? "You won!" : pos <= 3 ? "Podium!" : "Race over"}</h2>
-        <div class="d-res-head">
+    const colorOf = (c) => (c === player ? "#ffd400" : race.drivers?.[c.code]?.color || "#888");
+    const headHtml = ({ pos, fastest }) => {
+      const gained = (player.startPos || pos) - pos;
+      return `
           <div><small>Finished</small><b>P${pos}</b></div>
           <div><small>Started</small><b>P${player.startPos || "–"}</b></div>
           <div><small>Places</small><b class="${gained > 0 ? "good" : gained < 0 ? "bad" : ""}">${gained > 0 ? `+${gained}` : gained}</b></div>
-          <div><small>Best lap</small><b class="${fastest === player ? "purple" : ""}">${bestLap ? lapTime(bestLap) : "–"}</b></div>
-        </div>
-        <div class="d-res-table"><table class="mini">
+          <div><small>Best lap</small><b class="${fastest === player ? "purple" : ""}">${bestLap ? lapTime(bestLap) : "–"}</b></div>`;
+    };
+    const tableHtml = ({ rows, winner, fastest }) => `<table class="mini">
           <tr><th>Pos</th><th>Driver</th><th>Time</th><th>Best lap</th><th>Tyres</th></tr>
-          ${rows.map((c, i) => `<tr class="${c === player ? "me" : ""}"><td>${i + 1}</td><td><i class="d-dot" style="background:${c === player ? "#ffd400" : race.drivers?.[c.code]?.color || "#888"}"></i>${c === player ? "You" : esc(name(c.code))}</td><td>${gapOf(c)}</td><td class="${c === fastest ? "purple" : ""}">${c.best ? lapTime(c.best) : "–"}</td><td>${(c.used || []).map((u) => `<em class="d-cmp" style="--tc:${COMPOUNDS[u].color}">${COMPOUNDS[u].short}</em>`).join("")}</td></tr>`).join("")}
-        </table></div>
+          ${rows.map((c, i) => `<tr class="${c === player ? "me" : c.human ? "friend" : ""}"><td>${i + 1}</td><td><i class="d-dot" style="background:${colorOf(c)}"></i>${c === player ? "You" : esc(c.human ? c.name : name(c.code))}</td><td>${gapOf(c, winner)}</td><td class="${c === fastest ? "purple" : ""}">${c.best ? lapTime(c.best) : "–"}</td><td>${(c.used || []).map((u) => `<em class="d-cmp" style="--tc:${COMPOUNDS[u].color}">${COMPOUNDS[u].short}</em>`).join("")}</td></tr>`).join("")}
+        </table>`;
+    const titleOf = (pos) => (pos === 1 ? "You won!" : pos <= 3 && atFlag.length > 3 ? "Podium!" : "Race over");
+    const buttons = () => (net && !net.isHost
+      ? '<button class="btn primary big" disabled>Waiting for the host</button><button class="d-menu-link" id="n-leave">Leave</button>'
+      : `<button class="btn primary big" id="again">${net ? "Back to the lobby" : "Race again"}</button>${net ? "" : '<button class="d-menu-link" id="tomenu">Menu</button>'}`);
+    const now = standings();
+    els.overlay.innerHTML = `
+      <div class="g-card d-results">
+        <div class="d-menu-tag">${esc(race.name)} · ${settings.laps} lap${settings.laps > 1 ? "s" : ""}</div>
+        <h2>${titleOf(now.pos)}</h2>
+        <div class="d-res-head">${headHtml(now)}</div>
+        <div class="d-res-table">${tableHtml(now)}</div>
         ${lapTimes.length > 1 ? `<p class="muted">Your laps: ${lapTimes.map((t) => `<span class="${t === bestLap ? "purple" : ""}">${lapTime(t)}</span>`).join(" · ")}</p>` : ""}
-        <button class="btn primary big" id="again">Race again</button>
-        <button class="d-menu-link" id="tomenu">Menu</button>
+        <div class="d-res-buttons"></div>
       </div>`;
+    const wireButtons = () => {
+      els.overlay.querySelector(".d-res-buttons").innerHTML = buttons();
+      els.overlay.querySelector("#again")?.addEventListener("click", () => { if (net) endRace(); else { restart(); startIntro(); } });
+      els.overlay.querySelector("#tomenu")?.addEventListener("click", restart);
+      els.overlay.querySelector("#n-leave")?.addEventListener("click", leave);
+    };
+    wireButtons();
     els.overlay.classList.add("show");
-    els.overlay.querySelector("#again").addEventListener("click", () => { restart(); startIntro(); });
-    els.overlay.querySelector("#tomenu").addEventListener("click", restart);
+    // Online, your friends may still be racing: keep the table up to date
+    fillResults = () => {
+      const table = els.overlay.querySelector(".d-res-table");
+      if (phase !== "done" || !table) return;
+      const s = standings();
+      table.innerHTML = tableHtml(s);
+      els.overlay.querySelector("h2").textContent = titleOf(s.pos);
+      els.overlay.querySelector(".d-res-head").innerHTML = headHtml(s);
+      if (!net) wireButtons();
+    };
   };
-  const progressOf = (c) => (c === player ? playerProgress() : rivalProgress(c));
+  const progressOf = (c) => (c === player ? playerProgress() : c.human ? c.car.progress : rivalProgress(c));
   const finishQuali = (time) => {
     phase = "done";
     const ghostTime = laps[settings.ghost].lap_time;
@@ -861,6 +1177,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const keys = { ArrowUp: "throttle", KeyW: "throttle", ArrowDown: "brake", KeyS: "brake", Space: "brake", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
   const toggleDrs = () => { drsWanted = !drsOpen; };
   const onKey = (down) => (e) => {
+    if (e.target?.tagName === "INPUT") return; // typing a name or race code
     if (down && (e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight") && phase === "run") { e.preventDefault(); toggleDrs(); return; }
     if (down && e.code === "KeyM") { soundBtn.click(); return; }
     if (down && e.code === "KeyP" && !quali) { e.preventDefault(); callBox(); return; }
@@ -980,6 +1297,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       map.fillStyle = race.drivers?.[r.code]?.color || "#aaa";
       map.beginPath(); map.arc(x, y, 5, 0, Math.PI * 2); map.fill();
     }
+    for (const r of remotes) {
+      const [x, y] = mapT(r.car.x, r.car.z);
+      map.fillStyle = race.drivers?.[r.code]?.color || "#aaa"; map.strokeStyle = "#ffd400"; map.lineWidth = 3;
+      map.beginPath(); map.arc(x, y, 7, 0, Math.PI * 2); map.fill(); map.stroke();
+    }
     const [x, y] = mapT(player.car.x, player.car.z);
     map.fillStyle = "#ffd400"; map.strokeStyle = "#000"; map.lineWidth = 2;
     map.beginPath(); map.arc(x, y, 8, 0, Math.PI * 2); map.fill(); map.stroke();
@@ -1041,7 +1363,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   };
   const drawTower = (rows) => {
     const me = rows.indexOf(player);
-    const show = mobile ? rows.map((c, i) => i).filter((i) => i < 1 || Math.abs(i - me) <= 1) : rows.map((c, i) => i).filter((i) => i < 3 || Math.abs(i - me) <= 2);
+    const show = mobile ? rows.map((c, i) => i).filter((i) => i < 1 || Math.abs(i - me) <= 1 || rows[i].human) : rows.map((c, i) => i).filter((i) => i < 3 || Math.abs(i - me) <= 2 || rows[i].human);
     let html = ""; let lastI = -1;
     for (const i of show) {
       if (i - lastI > 1) html += '<div class="d-gap">⋯</div>';
@@ -1049,7 +1371,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const col = c === player ? "#ffd400" : race.drivers?.[c.code]?.color || "#888";
       const ty = c.tyre ? COMPOUNDS[c.tyre.compound] : null;
       const tag = c.pit ? '<em class="d-inpit">PIT</em>' : ty && !quali ? `<em class="d-cmp" style="--tc:${ty.color}">${ty.short}</em>` : "";
-      html += `<div class="${c === player ? "me" : ""}"><b>${i + 1}</b><i style="background:${col}"></i>${c === player ? "YOU" : esc(c.code)}${tag}</div>`;
+      html += `<div class="${c === player ? "me" : c.human ? "friend" : ""}"><b>${i + 1}</b><i style="background:${col}"></i>${c === player ? "YOU" : esc(c.human ? c.name : c.code)}${tag}</div>`;
       lastI = i;
     }
     els.tower.innerHTML = html;
@@ -1088,6 +1410,18 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       r.tag.visible = dist > 9 && dist < 140;
       if (r.model.userData.wheels) r.model.userData.wheels.forEach((w) => { w.rotation.x += (r.v * dt) / 0.36; });
     }
+    placeRemotes(dt);
+  };
+
+  const placeRemotes = (dt) => {
+    for (const r of remotes) {
+      const c = r.car;
+      r.model.position.set(c.x, c.y + 0.08, c.z);
+      r.model.rotation.y = c.heading;
+      const dist = Math.hypot(c.x - player.car.x, c.z - player.car.z);
+      r.tag.visible = dist > 7 && dist < 400;
+      if (r.model.userData.wheels) r.model.userData.wheels.forEach((w) => { w.rotation.x += (c.v * dt) / 0.36; });
+    }
   };
 
   const stepRivals = (dt) => {
@@ -1100,10 +1434,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       g.model.visible = flyingFrom != null && Math.hypot(g.model.position.x - player.car.x, g.model.position.z - player.car.z) > 4;
       return;
     }
-    const pProg = playerProgress();
-    const pLane = road.locate(player.car.x, player.car.z, player.car.hint).offset;
+    const people = [{ ref: player, prog: playerProgress(), v: player.car.v, lane: road.locate(player.car.x, player.car.z, player.car.hint).offset },
+      ...remotes.map((o) => ({ ref: o, prog: o.car.progress, v: o.v, lane: o.lane }))];
     const CAR = 5.8; const WIDE = 2.3; const LANES = [-3.6, -1.2, 1.2, 3.6];
-    const cars = () => [...rivals.map((o) => ({ ref: o, prog: rivalProgress(o), v: o.v, lane: o.lane })), { ref: player, prog: pProg, v: player.car.v, lane: pLane }];
+    const cars = () => [...rivals.map((o) => ({ ref: o, prog: rivalProgress(o), v: o.v, lane: o.lane })), ...people];
     const zonesOn = (along) => zones.find((z) => inZone(z, along));
     for (const r of rivals) {
       if (raceT < r.react) continue;
@@ -1111,6 +1445,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const profile = interp(r.lap.d, r.lap.speed, dd);
       let target = (profile / 3.6) * r.pace;
       const myProg = rivalProgress(r);
+      // The person closest to this car on the road is the one to give room to and defend from
+      const { prog: pProg, lane: pLane } = people.reduce((x, y) => (Math.abs(y.prog - myProg) < Math.abs(x.prog - myProg) ? y : x));
       const along = ((myProg % road.length) + road.length) % road.length;
       const all = cars().filter((o) => o.ref !== r && !o.ref.pit);
       const blocking = (lane, from, to) => all.find((o) => Math.abs(o.lane - lane) < WIDE && o.prog - myProg > from && o.prog - myProg < to);
@@ -1144,7 +1480,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         r.v = Math.max(0, Math.min(Math.max(target, 0), r.v + a * dt));
         if (a < 0) r.v = Math.max(r.v, target);
         r.d += r.v * dt;
-        if (!r.finished && r.d >= settings.laps * r.L) { r.finished = raceT; finishOrder.push(r); }
+        if (!r.finished && r.d >= settings.laps * r.L) addFinisher(r, raceT);
         continue;
       }
       // Racecraft: a tow behind a car, DRS within a second, and defending from you
@@ -1192,7 +1528,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         if (done >= 1) { const lt = raceT - r.lapStart; if (!r.best || lt < r.best) r.best = lt; }
         r.laps = done; r.lapStart = raceT;
       }
-      if (!r.finished && r.d >= settings.laps * r.L) { r.finished = raceT; finishOrder.push(r); }
+      if (!r.finished && r.d >= settings.laps * r.L) addFinisher(r, raceT);
     }
     // Last safety net: no two rivals may overlap. The one behind drops back.
     const order2 = rivals.slice().sort((x, y) => rivalProgress(y) - rivalProgress(x));
@@ -1215,7 +1551,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const fx = Math.sin(pc.heading); const fz = Math.cos(pc.heading);
     const lx = fz; const lz = -fx;
     const LEN = 5.3; const WID = 1.85;
-    for (const r of rivals) {
+    for (const r of others()) {
       const rx = r.model.position.x - pc.x; const rz = r.model.position.z - pc.z;
       const lon = rx * fx + rz * fz; const lat = rx * lx + rz * lz;
       if (Math.abs(lon) >= LEN || Math.abs(lat) >= WID) continue;
@@ -1224,12 +1560,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       if (nose) {
         // Bump: the car behind takes the speed of the one in front, nothing worse
         if (lon > 0) { pc.v = Math.min(pc.v, r.v - 0.5); pc.x -= fx * (LEN - lon) * 0.5; pc.z -= fz * (LEN - lon) * 0.5; }
-        else r.v = Math.min(r.v, pc.v - 0.5);
+        else if (!r.human) r.v = Math.min(r.v, pc.v - 0.5);
       } else {
         // Side by side: ease the two cars apart, sharing the move
         const push = (WID - Math.abs(lat)) * (lat > 0 ? -1 : 1);
         pc.x += lx * push * 0.5; pc.z += lz * push * 0.5;
-        r.lane -= push * 0.5; r.laneTarget = r.lane;
+        if (!r.human) { r.lane -= push * 0.5; r.laneTarget = r.lane; } // friends move their own cars
       }
       if ((closing > 4 || !nose) && performance.now() - lastMsg > 1500) { say("Contact!"); audio?.thud(nose ? 0.6 : 0.35); }
     }
@@ -1251,9 +1587,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   let shake = 0; let tvSpot = null;
   let previous = performance.now();
   let frame;
-  let hudTick = 0;
+  let hudTick = 0; let resultsIn = 5;
   const tick = (now) => {
-    const dt = Math.min(0.05, (now - previous) / 1000);
+    // Online, everyone's race runs on the same clock, so a slow frame may not slow your car down
+    const dt = Math.min(net?.racing ? 0.25 : 0.05, (now - previous) / 1000);
     previous = now;
     const pc = player.car;
     readPad();
@@ -1270,8 +1607,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     if (!pad?.active && !(tiltOn && settings.steering === "tilt") && !steerKeys.left && !steerKeys.right && Math.abs(steerValue) < dt * 6) steerValue = 0;
 
     if (phase === "lights") {
-      lightsT += dt;
-      const on = Math.min(5, Math.floor(lightsT));
+      lightsT = net ? goAt - (goTime - net.now()) / 1000 : lightsT + dt;
+      const on = Math.max(0, Math.min(5, Math.floor(lightsT)));
       setLights(lightsT < goAt ? on : 0);
       if (lightsT < goAt && on > lightsShown) { lightsShown = on; audio?.beep(false); }
       if (lightsT >= goAt) {
@@ -1284,7 +1621,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       introT += dt;
       if (introT > INTRO) startLights();
     } else if (phase === "run" || phase === "done") {
-      raceT += dt;
+      raceT = net ? Math.max(raceT, (net.now() - goTime) / 1000) : raceT + dt;
       // DRS: check at the start of each zone whether it may open
       const zoneNow = zones.find((z) => inZone(z, pc.along)) || null;
       if (zoneNow !== drsZone) {
@@ -1293,7 +1630,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           if (quali) drsEligible = true;
           else {
             const me = playerProgress();
-            const gapAhead = Math.min(...rivals.map((r) => rivalProgress(r) - me).filter((g) => g > 0), Infinity);
+            const gapAhead = Math.min(...others().map((r) => progressOf(r) - me).filter((g) => g > 0), Infinity);
             drsEligible = phase === "run" && pc.lap >= 1 && gapAhead / Math.max(pc.v, 20) < 1;
           }
           if (drsEligible) say("DRS enabled");
@@ -1305,7 +1642,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       tow = 0;
       if (!quali) {
         const fx = Math.sin(pc.heading); const fz = Math.cos(pc.heading);
-        for (const r of rivals) {
+        for (const r of others()) {
           const rx = r.model.position.x - pc.x; const rz = r.model.position.z - pc.z;
           const lon = rx * fx + rz * fz; const lat = Math.abs(rx * fz - rz * fx);
           if (lon > 5 && lon < 40 && lat < 2.6) tow = Math.max(tow, (1 - (lon - 5) / 35) * (1 - lat / 2.6));
@@ -1313,8 +1650,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       }
       const dragCut = (drsOpen ? 0.3 : 0) + tow * 0.32;
       // Weather follows the leader's lap; grip from the tyre, its wear and the wetness
-      const leadLaps = Math.max(playerProgress(), ...rivals.map(rivalProgress)) / road.length;
-      wetNow = wet ? wetAt(wet, Math.max(0, leadLaps)) : 0;
+      const leadLaps = Math.max(playerProgress(), ...others().map(progressOf)) / road.length;
+      wetNow = net && !net.isHost && lastSnap ? lastSnap.wet : wet ? wetAt(wet, Math.max(0, leadLaps)) : 0;
       const pt = player.tyre;
       const gripMul = quali ? 1 : tyreGrip(pt.compound, pt.wear, wetNow);
       if (phase === "run" && !player.finished) tyreAdvice(pt);
@@ -1335,7 +1672,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         }
       }
       if (pit?.state === "out" && signedAlong(pc.along) > PIT_OUT) { player.pit = null; say("Pit exit"); }
-      const sub = 3;
+      const sub = Math.max(3, Math.ceil(dt / 0.017));
       for (let i = 0; i < sub; i += 1) {
         if (pit?.state === "stop") break;
         let control;
@@ -1358,12 +1695,18 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
             if (!bestLap || lt < bestLap) { bestLap = lt; els.bestlap.textContent = lapTime(lt); if (pc.lap > 1) say("Fastest lap!"); }
           }
           if (pc.lap >= 1) lapStartT = raceT;
-          if (pc.lap >= settings.laps && !player.finished) { player.finished = raceT; drsOpen = false; finishOrder.push(player); say(finishOrder.length === 1 ? "You win!" : `Finished P${finishOrder.length}`); setTimeout(finishRace, 1800); }
+          if (pc.lap >= settings.laps && !player.finished) { drsOpen = false; addFinisher(player, raceT); say(finishOrder[0] === player ? "You win!" : `Finished P${finishOrder.indexOf(player) + 1}`); setTimeout(finishRace, 1800); }
           else if (pc.lap === settings.laps - 1 && settings.laps > 1) say("Final lap!");
         }
       }
-      stepRivals(dt);
+      if (net && !net.isHost) stepOnline(dt);
+      else {
+        const parts = Math.ceil(dt / 0.05);
+        for (let i = 0; i < parts; i += 1) stepRivals(dt / parts);
+        stepOnline(dt);
+      }
       collide();
+      if (net) sendCars(dt);
       if (pc.surface !== "track" && pc.v > 5) shake = Math.max(shake, pc.surface === "grass" ? 0.35 : 0.15);
       if (phase === "run" && pc.surface === "grass" && now - lastMsg > 2500) say("Off the track!");
     }
@@ -1389,14 +1732,14 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         puff(back, "#c9d2dd", 1.6 + wetNow * 1.4);
       };
       sprayFrom(pm.position, pc.heading, pc.v);
-      for (const r of rivals) if (r.model.position.distanceTo(pm.position) < 70) sprayFrom(r.model.position, r.model.rotation.y, r.v);
+      for (const r of others()) if (r.model.position.distanceTo(pm.position) < 70) sprayFrom(r.model.position, r.model.rotation.y, r.v);
     }
     updateSmoke(dt);
 
     // Camera
     const pos = pm.position;
     const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
-    let want; let look; let fov = 58 + Math.min(16, pc.v / 6); let rigid = phase === "ready" || phase === "lights";
+    let want; let look; let fov = 58 + Math.min(16, pc.v / 6); let rigid = phase === "ready" || phase === "wait" || phase === "lights";
     if (phase === "intro") {
       // Flyover: sweep round the circuit from high up, then dive in behind your car
       const k = Math.min(1, introT / INTRO);
@@ -1460,7 +1803,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       if (phase === "run" || phase === "done" || phase === "lights") {
         const { gear, rpm } = gearFor(pc.v * 3.6);
         let nearest = null; let nd = Infinity;
-        for (const r of rivals) { const d = r.model.position.distanceTo(pm.position); if (d < nd) { nd = d; nearest = r; } }
+        for (const r of others()) { const d = r.model.position.distanceTo(pm.position); if (d < nd) { nd = d; nearest = r; } }
         const pan = nearest ? (() => { const rx = nearest.model.position.x - pc.x; const rz = nearest.model.position.z - pc.z; return -(rx * Math.cos(pc.heading) - rz * Math.sin(pc.heading)) / Math.max(8, nd); })() : 0;
         audio.update({ rpm, gear, throttle: phase === "lights" ? (input.throttle ? 1 : 0.15) : throttleLevel, speed: pc.v, slip: pc.slip || 0, surface: pc.surface, running: phase !== "lights", rival: nearest && !quali ? { dist: nd, pan, speed: nearest.v } : null });
       } else audio.idle();
@@ -1469,9 +1812,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     drawGauge();
     if (hudTick <= 0) {
       hudTick = 0.2;
-      const rows = finishOrder.concat([player, ...rivals].filter((c) => !c.finished).sort((a, b) => progressOf(b) - progressOf(a)));
+      const rows = finishOrder.concat([player, ...others()].filter((c) => !c.finished).sort((a, b) => progressOf(b) - progressOf(a)));
       if (!quali) drawTower(rows); else els.tower.innerHTML = "";
       drawMap();
+      if (phase === "done" && remotes.length && (resultsIn -= 1) <= 0) { resultsIn = 5; fillResults(); }
     }
     const lapNow = Math.min(settings.laps, Math.max(1, pc.lap + 1));
     els.lapno.textContent = `${lapNow}/${settings.laps}`;
@@ -1485,11 +1829,19 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         els.delta.innerHTML = `<span>vs ${esc(g.code)}</span><b>${delta <= 0 ? "−" : "+"}${Math.abs(delta).toFixed(3)}</b>`;
       } else els.delta.className = "d-delta";
     }
-    if (now - lastMsg > 1500) els.msg.classList.remove("show");
+    if (now - lastMsg > 1500 && phase !== "wait") els.msg.classList.remove("show");
     {
+      // Pit crews at every car stopped in the pits. Other players' cars only say they
+      // are in the pit lane, so a stop is when one of them is standing still there.
       const stops = [];
       if (player?.pit?.state === "stop") stops.push({ model: player.model, color: scheme(settings.team).base, t: player.pit.total - player.pit.t });
-      for (const r of rivals) if (r.pit?.state === "stop") stops.push({ model: r.model, color: scheme(r.code).base, t: (r.pit.total ?? 3) - r.pit.t });
+      for (const r of others()) {
+        if (r.pit?.state === "stop") stops.push({ model: r.model, color: scheme(r.code).base, t: (r.pit.total ?? 3) - r.pit.t });
+        else if (r.pit?.state === "net" && (r.car?.v ?? r.v ?? 1) < 1) {
+          r.pit.since ??= now;
+          stops.push({ model: r.model, color: scheme(r.code).base, t: (now - r.pit.since) / 1000 });
+        }
+      }
       updateCrews(stops, now / 1000);
     }
     renderer.render(scene, camera);
@@ -1504,6 +1856,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     say(`${camMode} camera`);
   });
   resize();
+  syncRules();
   setup();
   renderer.compile(scene, camera);
   await progressTo(100, "Ready");
@@ -1511,9 +1864,16 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   target.querySelector("#loading").classList.add("done");
   camPos.copy(player.model.position).add(new THREE.Vector3(0, 3, 0));
   frame = requestAnimationFrame(tick);
+  if (net) { attach(); netChanged(); } else if (!quali && cleanCode(ghostArg)) showMenu("online");
   onResize(resize);
   cleanup.push(() => {
     cancelAnimationFrame(frame);
+    clearTimeout(waiting);
+    if (net) {
+      net.onChange = null; net.onMessage = null;
+      // Another circuit keeps the lobby together; anything else leaves it
+      if (net.racing || !location.hash.startsWith("#/games/drive")) net.close();
+    }
     window.removeEventListener("keydown", kd);
     window.removeEventListener("keyup", ku);
     window.removeEventListener("deviceorientation", onTilt);
