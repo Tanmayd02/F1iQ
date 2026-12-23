@@ -5,6 +5,7 @@ import { load, esc, lapTime, pad2 } from "../data.js";
 import { cleanup, onResize } from "../lifecycle.js";
 import { livery } from "../liveries.js";
 import { skyAndLight, decorate } from "../scene3d/scenery.js";
+import { circuitTheme, applyTheme } from "../scene3d/themes.js";
 import { asphaltTexture, createRenderer, contactShadow, buildHorizon, canvasTexture, noise, trackPoints, buildTrack, buildTerrain, buildTrees, interp, labelSprite } from "../scene3d/world.js";
 import { accel } from "./ghostcore.js";
 import { prepareTrack, newCar, stepCar, progress, drsZones, inZone, botInput } from "./drivecore.js";
@@ -217,7 +218,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const terrain = buildTerrain(points, grassMap);
   scene.add(terrain.mesh);
   await progressTo(50, "Planting trees");
-  scene.add(buildTrees(points, terrain.heightAt, mobile ? 550 : 1800));
+  const trees = buildTrees(points, terrain.heightAt, mobile ? 550 : 1800);
+  scene.add(trees);
   await progressTo(62, "Filling the grandstands");
   decorate(trackGroup, points, track3d.corners, { mobile });
   const center = new THREE.Vector3();
@@ -226,7 +228,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   points.forEach((q) => { radius = Math.max(radius, q.distanceTo(center)); });
   scene.fog.near = radius * 1.2; scene.fog.far = Math.max(radius * 6, radius + 3600);
   const groundY = Math.min(...points.map((q) => q.y));
-  scene.add(buildHorizon(center, radius, groundY));
+  const horizon = buildHorizon(center, radius, groundY);
+  scene.add(horizon);
   await progressTo(72, "Painting the sky");
 
   // Clouds
@@ -237,6 +240,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     s.position.set(center.x + Math.cos(a) * r, groundY + 380 + Math.random() * 420, center.z + Math.sin(a) * r);
     const w = 400 + Math.random() * 700;
     s.scale.set(w, w * 0.45, 1);
+    s.userData.cloud = true;
     scene.add(s);
   }
   // Sun glare
@@ -246,6 +250,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   [[60, 0.4], [90, 0.6], [140, 0.75], [70, 0.95]].forEach(([size, dist]) => flare.addElement(new THREE.LensflareElement(ring, size, dist, new THREE.Color(0.7, 0.85, 1))));
   flare.position.copy(center).addScaledVector(sunDirection, 5000);
   scene.add(flare);
+  // This circuit's own look (Monaco and Belgium keep the original scene)
+  const theme = circuitTheme(race);
+  const themed = theme ? applyTheme(theme, {
+    scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt: terrain.heightAt,
+    horizon, mobile, flare, trees, clouds: scene.children.filter((o) => o.userData.cloud),
+  }) : null;
 
   // Tyre smoke and dust
   const smokeTex = softTexture(0.9);
@@ -1607,6 +1617,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     // Online, everyone's race runs on the same clock, so a slow frame may not slow your car down
     const dt = Math.min(net?.racing ? 0.25 : 0.05, (now - previous) / 1000);
     previous = now;
+    themed?.tick(dt);
     const pc = player.car;
     readPad();
     if (pad?.active) steerValue = pad.steer;
