@@ -344,4 +344,5 @@ export function decorate(group, points, corners, { mobile }) {
     stand.rotation.y = Math.atan2(-away.z, away.x);
     group.add(stand);
   }
+  group.userData.standMats = mats; // so a circuit's theme can restyle the stands
 }
