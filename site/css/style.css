@@ -761,6 +761,9 @@ body.no-scroll { overflow: hidden; }
 .d-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .d-menu-btn:disabled, .d-results .btn:disabled { opacity: .55; cursor: default; text-transform: none; }
 .d-net-error { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(255, 77, 77, .2); font-size: .85rem; }
+.d-room { margin: 0; font-size: .85rem; opacity: .85; }
+.d-room b { font: 800 .95rem/1 ui-monospace, "SF Mono", Menlo, monospace; color: #ffd400; }
+.d-net-tip { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(255, 212, 0, .16); font-size: .85rem; }
 .d-tower > .friend { box-shadow: inset 0 0 0 1.5px #ffd400; }
 .d-results .mini tr.friend { font-weight: 800; }
 .drive-stage.menu-open .g-msg { z-index: 6; }

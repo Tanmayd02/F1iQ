@@ -14,7 +14,7 @@ import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
-import { currentSession, openSession } from "./multiplayer.js";
+import { currentSession, openSession, savedSession } from "./multiplayer.js";
 import { MAX_PLAYERS, SEND_EVERY, cleanCode, cleanGrid, cleanRules, followCar, followRival, makeGrid, packCar, packRival, unpackCar, unpackRival } from "./netplay.js";
 
 const PACE = { easy: 0.9, normal: 0.95, hard: 1.0 };
@@ -598,6 +598,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const others = () => (remotes.length ? [...rivals, ...remotes] : rivals);
   let raceId = 0; let goTime = 0; // online: which race this is, and lights out on the host's clock (ms)
   let lastSnap = null; let sendIn = 0; let waiting = null;
+  let comeBack = null; // the online room to go back to after finishing a race alone
   let borrowed = false; // racing by the host's settings: put your own back afterwards
   let phase = "ready"; // ready (menu), wait (online: others are loading), intro (flyover), lights, run, done
   let introT = 0; let throttleLevel = 0; let lastLap = null;
@@ -751,24 +752,31 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const option = (id, label, values, current) => `<label>${label}<select id="${id}">${values.map(([v, t]) => `<option value="${v}" ${String(v) === String(current) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
   let notice = ""; let menuView = "main";
   const teamName = (c) => `${race.drivers?.[c]?.team || c} (${c})`;
+  const roomLeft = () => { const t = Math.max(0, Math.round((net.until - Date.now()) / 1000)); return `${Math.floor(t / 60)}:${pad2(t % 60)}`; };
+  const roomClock = () => `<p class="d-room">Room open for <b id="n-left">${roomLeft()}</b></p>`;
   const lobbyHtml = () => {
     if (net.status !== "open") {
       return `
         <div class="d-menu-card">
           <div class="d-menu-tag">Race friends online</div>
           <h2>${net.isHost ? "Opening your race" : `Looking for race ${esc(net.code)}`}</h2>
-          <p class="d-menu-sub">${net.isHost ? "This takes a few seconds." : "The host needs to have the race open on their screen."}</p>
+          <p class="d-menu-sub">${net.isHost ? "This takes a few seconds." : esc(net.detail || "The host needs to have the race open on their screen.")}</p>
+          ${net.isHost ? "" : `<p class="d-menu-sub">You'll join by yourself as soon as the host is there.</p>${roomClock()}`}
           <button class="d-menu-link" id="n-leave">Cancel</button>
         </div>`;
     }
-    const loading = net.players.filter((p) => p.at !== net.track);
+    const present = net.players.filter((p) => !p.away);
+    const loading = present.filter((p) => p.at !== net.track);
+    const away = net.players.filter((p) => p.away);
     const taken = new Set(net.players.filter((p) => p.id !== net.id).map((p) => p.team));
-    const waitFor = net.players.length < 2 ? "Waiting for a friend to join" : loading.length ? `Waiting for ${esc(loading.map((p) => p.name).join(", "))} to load` : "";
+    const waitFor = present.length < 2 ? (away.length ? `Waiting for ${esc(away.map((p) => p.name).join(", "))} to come back` : "Waiting for a friend to join") : loading.length ? `Waiting for ${esc(loading.map((p) => p.name).join(", "))} to load` : "";
     return `
       <div class="d-menu-card">
         <div class="d-menu-tag">${esc(race.name)}</div>
         <div class="d-code"><span>Race code<b>${esc(net.code)}</b></span><button class="d-menu-btn" id="n-share">${navigator.share && mobile ? "Send link" : "Copy link"}</button></div>
-        <ul class="d-players">${net.players.map((p) => `<li><i class="d-dot" style="background:${race.drivers?.[p.team]?.color || "#888"}"></i><b>${esc(p.name)}</b><small>${p.id === net.id ? "you" : p.at === net.track ? "ready" : "loading"}</small></li>`).join("")}</ul>
+        ${net.isHost && net.players.length < 2 ? '<p class="d-net-tip">Send the link, then come back here. Your friend waits in line and joins when this page is on your screen.</p>' : ""}
+        <ul class="d-players">${net.players.map((p) => `<li><i class="d-dot" style="background:${race.drivers?.[p.team]?.color || "#888"}"></i><b>${esc(p.name)}</b><small>${p.id === net.id ? "you" : p.away ? "away, place kept" : p.at === net.track ? "ready" : "loading"}</small></li>`).join("")}</ul>
+        ${roomClock()}
         <div class="d-settings">${option("n-team", "Your car", order.filter((c) => !taken.has(c)).map((c) => [c, teamName(c)]), net.me().team)}</div>
         <p class="d-menu-sub">${esc(summary())}</p>
         ${net.isHost ? `
@@ -891,7 +899,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   };
   const skipIntro = () => { if (phase === "intro") startLights(); };
   stage.addEventListener("pointerdown", (e) => { if (!e.target.closest("button, select, .d-menu-card")) skipIntro(); });
-  target.querySelector("#t-menu").addEventListener("click", (e) => { e.stopPropagation(); if (net?.racing) showMenu("racemenu"); else setup(); });
+  target.querySelector("#t-menu").addEventListener("click", (e) => { e.stopPropagation(); if (net?.racing) showMenu("racemenu"); else if (comeBack) resume(comeBack); else setup(); });
 
   // ------------------------------------------------------------ online race
   const here = `${season}/${round}`;
@@ -907,6 +915,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     net = openSession({ ...options, name: settings.name || "Driver", team: settings.team, rules: settings, track: here });
     attach();
     showMenu("lobby");
+  };
+  const resume = (ticket) => {
+    comeBack = null;
+    net = openSession({ ...ticket, name: settings.name || "Driver", team: settings.team, rules: settings, track: here });
+    setup();
+    attach();
   };
   const leave = () => { net?.close(); };
   const invite = () => `${location.origin}${location.pathname}${route}${here}/${net.code}`;
@@ -956,11 +970,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const netClosed = (why) => {
     const wasGuest = net && !net.isHost;
     net = null;
+    comeBack = why ? savedSession() : null;
     borrowed = wasGuest;
     if (why && (phase === "run" || phase === "lights")) {
       remotes.forEach((r) => scene.remove(r.model)); finishOrder = finishOrder.filter((c) => !c.human); remotes = [];
       if (wasGuest) for (const r of rivals) { r.laps = Math.floor(r.d / r.L); r.lapStart = raceT; r.laneTarget = r.home; r.pit = r.pit ? { state: "out" } : null; }
-      say("Connection lost. Racing on without your friends");
+      say(comeBack ? "Connection lost. You can go back to the room after this race" : "Connection lost. Racing on without your friends");
       return;
     }
     if (phase === "done" && why) { say(why); fillResults(); return; }
@@ -969,7 +984,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     if (why) showMenu("online");
   };
   const startOnline = () => {
-    const humans = net.players.map((p) => ({ ...p })).sort(() => Math.random() - 0.5);
+    const humans = net.players.filter((p) => !p.away).map((p) => ({ ...p })).sort(() => Math.random() - 0.5);
     const plan = { grid: makeGrid(humans, order, net.rules), wet: buildWeather(), players: humans };
     raceId = Math.floor(Math.random() * 1e9);
     net.racing = true; readied.clear();
@@ -979,7 +994,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     waiting = setTimeout(giveLights, 20000); // don't wait for ever for a slow phone
     checkReady();
   };
-  const checkReady = () => { if (phase === "wait" && net?.isHost && net.players.every((p) => p.id === net.id || readied.has(p.id))) giveLights(); };
+  const checkReady = () => { if (phase === "wait" && net?.isHost && net.players.every((p) => p.away || p.id === net.id || readied.has(p.id))) giveLights(); };
   const giveLights = () => {
     if (phase !== "wait" || !net?.isHost) return;
     clearTimeout(waiting);
@@ -1118,7 +1133,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const titleOf = (pos) => (pos === 1 ? "You won!" : pos <= 3 && atFlag.length > 3 ? "Podium!" : "Race over");
     const buttons = () => (net && !net.isHost
       ? '<button class="btn primary big" disabled>Waiting for the host</button><button class="d-menu-link" id="n-leave">Leave</button>'
-      : `<button class="btn primary big" id="again">${net ? "Back to the lobby" : "Race again"}</button>${net ? "" : '<button class="d-menu-link" id="tomenu">Menu</button>'}`);
+      : `<button class="btn primary big" id="again">${net || comeBack ? "Back to the room" : "Race again"}</button>${net ? "" : '<button class="d-menu-link" id="tomenu">Menu</button>'}`);
     const now = standings();
     els.overlay.innerHTML = `
       <div class="g-card d-results">
@@ -1131,7 +1146,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       </div>`;
     const wireButtons = () => {
       els.overlay.querySelector(".d-res-buttons").innerHTML = buttons();
-      els.overlay.querySelector("#again")?.addEventListener("click", () => { if (net) endRace(); else { restart(); startIntro(); } });
+      els.overlay.querySelector("#again")?.addEventListener("click", () => { if (net) endRace(); else if (comeBack) resume(comeBack); else { restart(); startIntro(); } });
       els.overlay.querySelector("#tomenu")?.addEventListener("click", restart);
       els.overlay.querySelector("#n-leave")?.addEventListener("click", leave);
     };
@@ -1815,6 +1830,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const rows = finishOrder.concat([player, ...others()].filter((c) => !c.finished).sort((a, b) => progressOf(b) - progressOf(a)));
       if (!quali) drawTower(rows); else els.tower.innerHTML = "";
       drawMap();
+      const left = net && phase === "ready" && els.overlay.querySelector("#n-left");
+      if (left) left.textContent = roomLeft();
       if (phase === "done" && remotes.length && (resultsIn -= 1) <= 0) { resultsIn = 5; fillResults(); }
     }
     const lapNow = Math.min(settings.laps, Math.max(1, pc.lap + 1));
@@ -1864,7 +1881,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   target.querySelector("#loading").classList.add("done");
   camPos.copy(player.model.position).add(new THREE.Vector3(0, 3, 0));
   frame = requestAnimationFrame(tick);
-  if (net) { attach(); netChanged(); } else if (!quali && cleanCode(ghostArg)) showMenu("online");
+  const back = quali || net ? null : savedSession(); // the page reloaded during an online race
+  if (back && [back.code, ""].includes(cleanCode(ghostArg))) {
+    resume(back);
+  } else if (net) { attach(); showMenu("lobby"); netChanged(); } else if (!quali && cleanCode(ghostArg)) showMenu("online");
   onResize(resize);
   cleanup.push(() => {
     cancelAnimationFrame(frame);
