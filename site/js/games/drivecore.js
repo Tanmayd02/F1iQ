@@ -9,11 +9,21 @@ export const HALF_WIDTH = 6.5; // m
 const KERB = 1.4;
 const WALL = 13.5;
 const WHEELBASE = 3.6;
+// The player's car pulls a little harder than the rivals' model: more traction out of
+// slow corners and less drag, so exits and straights feel quick.
+const PLAYER_TRACTION = 14.5; // m/s²
+const PLAYER_POWER = 780000 / 798;
+const PLAYER_DRAG = DRAG * 0.96;
+function playerAccel(v, input) {
+  if (!input.throttle || input.brake) return accel(v, input);
+  return Math.min(PLAYER_TRACTION, PLAYER_POWER / Math.max(v, 1)) - PLAYER_DRAG * v * v;
+}
 
 /** Lateral grip in m/s² at speed v (m/s): mechanical grip plus downforce. */
 export function gripAt(v, surface = "track") {
   const base = Math.min(52, 17 + 0.0048 * v * v);
-  return surface === "grass" ? base * 0.4 : surface === "kerb" ? base * 0.85 : base;
+  // Kerbs are grippy painted concrete: you can use them, as in a real car
+  return surface === "grass" ? base * 0.4 : surface === "kerb" ? base * 1.02 : base;
 }
 
 /**
@@ -150,8 +160,8 @@ export function stepCar(car, input, track, dt) {
   // Speed-sensitive steering: full lock asks for just a little more than the tyres
   // can give, so a held steering button turns hard without spinning into a skid.
   const gm = input.gripMul || 1;
-  const gripSteer = car.v > 25 ? Math.atan((gripAt(car.v, car.surface) * gm * 1.15 * WHEELBASE) / (car.v * car.v)) : 1;
-  const maxSteer = Math.min(0.5 / (1 + car.v / 15), gripSteer);
+  const gripSteer = car.v > 25 ? Math.atan((gripAt(car.v, car.surface) * gm * 1.2 * WHEELBASE) / (car.v * car.v)) : 1;
+  const maxSteer = Math.min(0.6 / (1 + car.v / 22), gripSteer);
   let wanted = -(input.steer || 0) * maxSteer;
   if (input.assist) {
     // Gentle help: steer towards the track direction when the player isn't steering
@@ -165,7 +175,7 @@ export function stepCar(car, input, track, dt) {
   let pedals = input;
   if (input.assist && assistBrake(car, track, gm)) pedals = { throttle: false, brake: true };
   car.braking = !!pedals.brake;
-  let a = accel(car.v, pedals);
+  let a = input.bot ? accel(car.v, pedals) : playerAccel(car.v, pedals);
   // DRS and slipstream cut drag: input.dragCut is the share of drag removed (0..0.5)
   if (pedals.throttle && !pedals.brake && input.dragCut) a += DRAG * car.v * car.v * Math.min(0.5, input.dragCut);
   if (car.surface === "grass") a -= 4 + 0.003 * car.v * car.v;

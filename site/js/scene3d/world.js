@@ -196,13 +196,54 @@ export function buildTrack(points, corners) {
     for (let o = -6; o <= 6; o += 1) nearCorner[(best + o + n) % n] = true;
   }
   const kerbAt = (k) => nearCorner[k] && nearCorner[(k + 1) % n];
-  const kerbMap = canvasTexture(64, (ctx, size) => {
-    ctx.fillStyle = "#e10600"; ctx.fillRect(0, 0, size, size / 2);
+  const kerbMap = canvasTexture(128, (ctx, size) => {
+    ctx.fillStyle = "#d80a05"; ctx.fillRect(0, 0, size, size / 2);
     ctx.fillStyle = "#f4f4f4"; ctx.fillRect(0, size / 2, size, size / 2);
+    // Grit, wear and rubber marks so they don't look like flat plastic
+    for (let i = 0; i < 900; i += 1) {
+      ctx.fillStyle = `rgba(${Math.random() < 0.5 ? "0,0,0" : "255,255,255"},${Math.random() * 0.12})`;
+      ctx.fillRect(Math.random() * size, Math.random() * size, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    }
+    // Rubber laid down on the inner edge (solid steps: soft gradients band on iPhones)
+    for (let k = 0; k < 5; k += 1) { ctx.fillStyle = `rgba(20,20,20,${0.3 - k * 0.06})`; ctx.fillRect(k * 8, 0, 8, size); }
+    // Ridges across each stripe
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    for (let y = 0; y < size; y += 16) ctx.fillRect(0, y + 13, size, 3);
   });
   const kerbMat = mat({ map: kerbMap, roughness: 0.6, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
-  group.add(new THREE.Mesh(ribbon(half - 0.3, half + 1.4, 0.1, () => "#ffffff", 3, kerbAt), kerbMat));
-  group.add(new THREE.Mesh(ribbon(-half - 1.4, -half + 0.3, 0.1, () => "#ffffff", 3, kerbAt), kerbMat));
+  // Raised kerbs: a cross-section that rises from the track edge, with ridged stripes
+  // and a sloped outer face, so they catch the light and cast a little shadow.
+  const kerbProfile = (side) => {
+    const prof = [[-0.3, 0.07], [0.15, 0.1], [0.5, 0.16], [1.1, 0.18], [1.4, 0.06]];
+    const positions = []; const uvs = []; const colors = []; const index = [];
+    const m = prof.length;
+    for (let i = 0; i <= n; i += 1) {
+      const k = i % n; const p = points[k]; const nn = normals[k];
+      const v = (i === n ? along + points[0].distanceTo(points[n - 1]) : vs[k]) / 3;
+      prof.forEach(([o, h], j) => {
+        const off = side * (half + o);
+        positions.push(p.x + nn.x * off, p.y + h, p.z + nn.z * off);
+        uvs.push(j / (m - 1), v); colors.push(1, 1, 1);
+      });
+      if (i < n && kerbAt(k)) {
+        for (let j = 0; j < m - 1; j += 1) {
+          const a = i * m + j; const b = a + 1; const c = a + m; const d = c + 1;
+          if (side > 0) index.push(a, b, c, b, d, c); else index.push(a, c, b, b, c, d);
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    g.setIndex(index); g.computeVertexNormals();
+    return g;
+  };
+  for (const side of [1, -1]) {
+    const kerb = new THREE.Mesh(kerbProfile(side), kerbMat);
+    kerb.receiveShadow = true; kerb.castShadow = false;
+    group.add(kerb);
+  }
   // Gravel traps at corners, grass verges on the straights, with a tarmac strip by the track
   const runoff = (k) => (nearCorner[k] ? "#c9b48a" : "#5f8f48");
   const gravelMap = canvasTexture(128, (ctx, size) => noise(ctx, size, "#ffffff", 160, 3000));
@@ -234,7 +275,48 @@ export function buildTrack(points, corners) {
   };
   const armco = new THREE.MeshStandardMaterial({ map: armcoTexture(), roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide });
   const fence = new THREE.MeshStandardMaterial({ map: fenceTexture(), alphaTest: 0.4, alphaToCoverage: true, transparent: false, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.4 });
+  // Tyre walls in front of the barriers at the corners: stacks of tyres with red and white belts
+  const tyreTex = canvasTexture(128, (ctx, size) => {
+    ctx.fillStyle = "#0c0c0e"; ctx.fillRect(0, 0, size, size);
+    for (let row = 0; row < 4; row += 1) {
+      for (let col = 0; col < 4; col += 1) {
+        const cx = col * 32 + 16 + (row % 2) * 0; const cy = row * 32 + 16;
+        const g = ctx.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, 15);
+        g.addColorStop(0, "#3a3a3e"); g.addColorStop(1, "#151517");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#050506"; ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.fillStyle = "#d81e1e"; ctx.fillRect(0, 40, size, 14);
+    ctx.fillStyle = "#f2f2f2"; ctx.fillRect(0, 104, size, 10);
+  });
+  tyreTex.wrapS = THREE.RepeatWrapping; tyreTex.wrapT = THREE.ClampToEdgeWrapping;
+  const tyreMat = new THREE.MeshStandardMaterial({ map: tyreTex, roughness: 0.9, side: THREE.DoubleSide });
+  const tyreWall = (offset) => {
+    const positions = []; const uvs = []; const index = [];
+    const prof = [[0, -0.2], [0, 1.0], [0.8, 1.0], [0.8, -0.2]];
+    const sgn = Math.sign(offset);
+    for (let i = 0; i <= n; i += 1) {
+      const k = i % n; const p = points[k]; const nn = normals[k];
+      const v = (i === n ? along + points[0].distanceTo(points[n - 1]) : vs[k]) / 3.2;
+      prof.forEach(([o, h], j) => {
+        const off = offset - sgn * 0.85 + sgn * o;
+        positions.push(p.x + nn.x * off, p.y + h, p.z + nn.z * off);
+        uvs.push(v, j === 1 || j === 2 ? 1 : 0);
+      });
+      if (i < n && nearCorner[k] && nearCorner[(k + 1) % n]) {
+        for (let j = 0; j < 3; j += 1) { const a = i * 4 + j; const b = a + 1; const c = a + 4; const d = c + 1; index.push(a, c, b, b, c, d); }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(index); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, tyreMat); m.castShadow = true; m.receiveShadow = true;
+    return m;
+  };
   for (const offset of [half + 14, -half - 14]) {
+    group.add(tyreWall(offset));
     const w = new THREE.Mesh(wallGeometry(offset, -0.5, 1.1), armco);
     w.receiveShadow = true;
     group.add(w);
