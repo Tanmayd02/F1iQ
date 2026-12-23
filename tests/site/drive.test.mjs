@@ -51,3 +51,20 @@ test("DRS zones sit on the long straights and DRS raises top speed", () => {
   const stepFree = (v, dragCut) => { const c = newCar(track, zones[0].from, 0, v); stepCar(c, { throttle: true, dragCut }, track, 1 / 120); return (c.v - v) * 120; };
   assert.ok(top(0.3) > top(0) + 3, "DRS adds top speed");
 });
+
+test("on a wet track the driving aids still keep the car off the walls", () => {
+  const [season, round] = races[0] || [];
+  if (!season) return;
+  const quali = JSON.parse(readFileSync(new URL(`${season}/${round}/quali.json`, base)));
+  const track3d = JSON.parse(readFileSync(new URL(`${season}/${round}/track3d.json`, base)));
+  const lap = Object.values(quali.laps).sort((a, b) => a.lap_time - b.lap_time)[0];
+  const track = prepareTrack(track3d, lap);
+  const car = newCar(track, 0, 0, 0);
+  let walls = 0;
+  for (let t = 0; t < 200 && car.lap < 1; t += 1 / 120) {
+    const ev = stepCar(car, { ...botInput(car, track, 0, 0.6), assist: false, gripMul: 0.6 }, track, 1 / 120);
+    if (ev.includes("wall")) walls += 1;
+  }
+  assert.equal(car.lap, 1, "finished the lap");
+  assert.equal(walls, 0);
+});

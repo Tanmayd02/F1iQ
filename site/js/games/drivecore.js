@@ -124,7 +124,8 @@ export function newCar(track, along = 0, offset = 0, speed = 0) {
 }
 
 /** Should the driving aid brake now? Looks ahead for corners we're too fast for. */
-export function assistBrake(car, track) {
+export function assistBrake(car, track, gripMul = 1) {
+  const gk = Math.sqrt(gripMul);
   const brakeDecel = 30;
   const reach = (car.v * car.v) / (2 * brakeDecel) + 25;
   const start = track.indexAt(car.along);
@@ -133,10 +134,10 @@ export function assistBrake(car, track) {
     let dist = track.cumulative[i] - car.along;
     if (dist < 0) dist += track.length;
     if (dist > reach) break;
-    const limit = track.vmax[i];
+    const limit = track.vmax[i] * gk;
     if (car.v > limit && car.v * car.v - limit * limit > 2 * brakeDecel * Math.max(0, dist - 8)) return true;
   }
-  return car.v > track.vmax[start] + 2;
+  return car.v > track.vmax[start] * gk + 2;
 }
 
 /**
@@ -148,7 +149,8 @@ export function stepCar(car, input, track, dt) {
   // Steering: less lock at speed, smoothed like a real rack
   // Speed-sensitive steering: full lock asks for just a little more than the tyres
   // can give, so a held steering button turns hard without spinning into a skid.
-  const gripSteer = car.v > 25 ? Math.atan((gripAt(car.v, car.surface) * 1.15 * WHEELBASE) / (car.v * car.v)) : 1;
+  const gm = input.gripMul || 1;
+  const gripSteer = car.v > 25 ? Math.atan((gripAt(car.v, car.surface) * gm * 1.15 * WHEELBASE) / (car.v * car.v)) : 1;
   const maxSteer = Math.min(0.5 / (1 + car.v / 15), gripSteer);
   let wanted = -(input.steer || 0) * maxSteer;
   if (input.assist) {
@@ -161,7 +163,7 @@ export function stepCar(car, input, track, dt) {
 
   // Longitudinal
   let pedals = input;
-  if (input.assist && assistBrake(car, track)) pedals = { throttle: false, brake: true };
+  if (input.assist && assistBrake(car, track, gm)) pedals = { throttle: false, brake: true };
   car.braking = !!pedals.brake;
   let a = accel(car.v, pedals);
   // DRS and slipstream cut drag: input.dragCut is the share of drag removed (0..0.5)
@@ -170,7 +172,7 @@ export function stepCar(car, input, track, dt) {
   car.v = Math.max(0, car.v + a * dt);
 
   // Lateral: yaw rate from steering, capped by grip (understeer beyond it)
-  const grip = gripAt(car.v, car.surface);
+  const grip = gripAt(car.v, car.surface) * gm;
   let yawRate = car.v * Math.tan(car.steer) / WHEELBASE;
   const latAccel = Math.abs(yawRate * car.v);
   car.slip = 0;
@@ -237,11 +239,11 @@ export const inZone = (zone, along) => (zone.from <= zone.to ? along >= zone.fro
 export const progress = (car, track) => car.lap * track.length + car.along;
 
 /** A simple driver bot that follows the track. Used for tests. */
-export function botInput(car, track) {
-  const ahead = track.posAt(car.along + 12 + car.v * 0.25);
+export function botInput(car, track, offset = 0, gripMul = 1) {
+  const ahead = track.posAt(car.along + 12 + car.v * 0.25, offset);
   const want = Math.atan2(ahead.x - car.x, ahead.z - car.z);
   let diff = want - car.heading; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-  const brake = assistBrake(car, track);
+  const brake = assistBrake(car, track, gripMul);
   return { throttle: !brake, brake, steer: Math.max(-1, Math.min(1, -diff * 4)) };
 }
 

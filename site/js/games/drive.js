@@ -7,8 +7,10 @@ import { livery } from "../liveries.js";
 import { skyAndLight, decorate } from "../scene3d/scenery.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, trackPoints, buildTrack, buildTerrain, buildTrees, interp, labelSprite } from "../scene3d/world.js";
 import { accel } from "./ghostcore.js";
-import { prepareTrack, newCar, stepCar, progress, drsZones, inZone } from "./drivecore.js";
+import { prepareTrack, newCar, stepCar, progress, drsZones, inZone, botInput } from "./drivecore.js";
 import { createRaceAudio } from "./sound.js";
+import { COMPOUNDS, ORDER, isSlick, tyreGrip, wearFor, bestTyre, wetAt, stretchWetness } from "./tyres.js";
+import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
@@ -81,9 +83,9 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: "", ghost: "", steering: "buttons" };
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: true, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(storeKey) || "{}")); } catch { /* ignore */ }
-  if (quali) Object.assign(settings, { laps: 1, cars: 2 });
+  if (quali) Object.assign(settings, { laps: 1, cars: 2, wear: 0, weather: "dry", tyre: "SOFT" });
   const saveSettings = () => localStorage.setItem(storeKey, JSON.stringify(settings));
   const raceName = races.find((r) => r.season === season && r.round === round)?.name || "Grand Prix";
 
@@ -98,6 +100,9 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         <canvas class="d-map" id="map" width="240" height="240"></canvas>
         <div class="d-dials"><canvas id="gauge" width="560" height="200"></canvas></div>
         <div class="d-aero"><span class="d-drs" id="drs">DRS</span><span class="d-tow" id="tow">TOW</span></div>
+        <div class="d-tyre" id="tyrebox"><canvas id="tyrecv" width="88" height="88"></canvas><div><b id="tyrename">Medium</b><small id="tyrewear">100%</small><small id="wxline">Dry</small></div></div>
+        <div class="d-pit" id="pitbox"><button class="d-pitbtn" id="boxbtn">BOX</button><button class="d-nexttyre" id="nexttyre" title="Tyre for your next stop">M</button></div>
+        <div class="d-rain" id="rainfx"></div>
         <div class="d-banner" id="banner"><small>Round ${round} · ${season}</small><b>${esc(raceName)}</b></div>
         <div class="d-lights" id="lights">${"<i></i>".repeat(5)}</div>
         <div class="g-msg" id="msg"></div>
@@ -122,9 +127,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         <div class="stage-tools ghost-tools"><button class="tool" id="t-snd" title="Sound on or off">🔊</button><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button><button class="tool" id="t-menu" title="Menu">☰</button></div>
       </div>
       <div id="garage"></div>
-      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
+      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
     </div>`;
   const stage = target.querySelector("#stage");
+  stage.classList.toggle("quali-mode", quali);
   const loadbar = target.querySelector("#loadbar");
   const progressTo = async (pct, text) => {
     loadbar.style.width = `${pct}%`;
@@ -204,7 +210,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // Tyre smoke and dust
   const smokeTex = softTexture(0.9);
   const smoke = [];
-  for (let i = 0; i < (mobile ? 40 : 90); i += 1) {
+  for (let i = 0; i < (mobile ? 60 : 140); i += 1) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, transparent: true, depthWrite: false, opacity: 0 }));
     s.visible = false; s.userData = { life: 0, vy: 0 };
     scene.add(s); smoke.push(s);
@@ -232,6 +238,48 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const ref = laps[order[0]];
   const road = prepareTrack(track3d, ref);
   const scheme = (code) => livery(race.drivers?.[code]?.team || "", race.drivers?.[code]?.color || "#888");
+
+  // Rain: falling streaks around the camera, a darker sky, and a shiny wet track
+  const DROPS = mobile ? 700 : 1600;
+  const rainPos = new Float32Array(DROPS * 6);
+  const rainSeed = new Float32Array(DROPS * 3);
+  for (let i = 0; i < DROPS; i += 1) { rainSeed[i * 3] = Math.random() * 60 - 30; rainSeed[i * 3 + 1] = Math.random() * 30; rainSeed[i * 3 + 2] = Math.random() * 60 - 30; }
+  const rainGeom = new THREE.BufferGeometry();
+  rainGeom.setAttribute("position", new THREE.BufferAttribute(rainPos, 3));
+  const rainMat = new THREE.LineBasicMaterial({ color: "#c8d6e8", transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const rain = new THREE.LineSegments(rainGeom, rainMat);
+  rain.frustumCulled = false; rain.visible = false;
+  scene.add(rain);
+  const asphaltMat = trackGroup.children[0]?.material;
+  const dryLook = { fog: scene.fog.color.clone(), far: scene.fog.far, sun: sun.intensity, exposure: renderer.toneMappingExposure, rough: asphaltMat?.roughness ?? 0.82 };
+  const wetFog = new THREE.Color("#8d97a6");
+  let rainT = 0; let shownWet = -1;
+  const applyWeather = (dt, camPosNow) => {
+    const w = wetNow;
+    if (Math.abs(w - shownWet) > 0.01) {
+      shownWet = w;
+      scene.fog.color.copy(dryLook.fog).lerp(wetFog, Math.min(1, w * 1.3));
+      scene.fog.far = dryLook.far * (1 - 0.55 * Math.min(1, w));
+      sun.intensity = dryLook.sun * (1 - 0.65 * Math.min(1, w * 1.2));
+      renderer.toneMappingExposure = dryLook.exposure * (1 - 0.15 * w);
+      if (asphaltMat) { asphaltMat.roughness = dryLook.rough - 0.55 * Math.min(1, w * 1.5); asphaltMat.color.setScalar(1 - 0.35 * Math.min(1, w * 1.5)); }
+      els.rainfx.style.opacity = String(Math.min(0.5, w * 0.6));
+    }
+    const raining = w > 0.12;
+    rain.visible = raining;
+    if (!raining) return;
+    rainT += dt;
+    rainMat.opacity = Math.min(0.55, 0.15 + w * 0.5);
+    const fall = 28; const len = 0.6 + w * 0.6;
+    for (let i = 0; i < DROPS; i += 1) {
+      const x = camPosNow.x + rainSeed[i * 3]; const z = camPosNow.z + rainSeed[i * 3 + 2];
+      const y = camPosNow.y - 8 + ((rainSeed[i * 3 + 1] - rainT * fall) % 30 + 30) % 30;
+      const k = i * 6;
+      rainPos[k] = x; rainPos[k + 1] = y; rainPos[k + 2] = z;
+      rainPos[k + 3] = x + 0.05; rainPos[k + 4] = y + len; rainPos[k + 5] = z;
+    }
+    rainGeom.attributes.position.needsUpdate = true;
+  };
 
   // Sharper tarmac, kerbs and grass at low viewing angles
   const aniso = renderer.capabilities.getMaxAnisotropy();
@@ -297,6 +345,17 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const audio = createRaceAudio();
   let tiltSteer = null; let pad = null; let padPrev = {};
   let lightsShown = 0;
+  // Tyres, pit stops and weather
+  const realLaps = race.strategy?.laps || Math.max(0, ...Object.values(race.sessions?.race?.laps || {}).map((d) => Math.max(0, ...(d.lap || [0]))));
+  const realWet = realLaps ? realWetness(race, realLaps) : [];
+  const wasWet = realWet.some((w) => w > 0.15);
+  let wet = null; let wetNow = 0; let nextTyre = "HARD"; let boxCalled = false;
+  const PIT_IN = 300; const PIT_OUT = 220; const PIT_SPEED = 22.2; const PIT_LANE = -6.0; const RIVAL_PIT_LANE = -6.3;
+  const buildWeather = () => {
+    if (settings.weather === "real") return stretchWetness(realWet.length ? realWet : [0, 0, 0], settings.laps);
+    if (settings.weather === "showers") return randomWetness(settings.laps);
+    return null;
+  };
   const CAMS = ["chase", "cockpit", "tv", "high"];
   let camMode = "chase";
 
@@ -305,6 +364,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     tower: target.querySelector("#tower"), msg: target.querySelector("#msg"), overlay: target.querySelector("#overlay"),
     lastlap: target.querySelector("#lastlap"), delta: target.querySelector("#delta"), banner: target.querySelector("#banner"), skip: target.querySelector("#skip"),
     gauge: target.querySelector("#gauge"), map: target.querySelector("#map"),
+    tyrename: target.querySelector("#tyrename"), tyrewear: target.querySelector("#tyrewear"), wxline: target.querySelector("#wxline"),
+    nexttyre: target.querySelector("#nexttyre"), boxbtn: target.querySelector("#boxbtn"), rainfx: target.querySelector("#rainfx"),
     drs: target.querySelector("#drs"), tow: target.querySelector("#tow"), drsbtn: target.querySelector("#drsbtn"),
   };
   const say = (text) => { els.msg.textContent = text; els.msg.classList.add("show"); lastMsg = performance.now(); };
@@ -338,7 +399,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const pModel = makeCar(scheme(settings.team), "#e10600", { number: race.drivers?.[settings.team]?.number }, true);
     pModel.add(contactShadow());
     scene.add(pModel); carObjects.push(pModel);
-    player = { code: "YOU", car: pCar, model: pModel, finished: null };
+    wet = quali ? null : buildWeather(); wetNow = wet ? wet[1] : 0;
+    const startTyre = !isSlick(settings.tyre) || !wet || wet[1] < 0.18 ? settings.tyre : bestTyre(wet[1], "MEDIUM");
+    player = { code: "YOU", car: pCar, model: pModel, finished: null, tyre: { compound: startTyre, wear: 0 }, stops: 0, pit: null, used: [startTyre] };
+    nextTyre = startTyre === "HARD" ? "MEDIUM" : "HARD"; boxCalled = false;
     // Rivals in grid order (fastest first), skipping the player's slot
     const pace = PACE[settings.level];
     rivals = field.map((code, i) => {
@@ -361,8 +425,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       scene.add(model); carObjects.push(model);
       // Start position: the same distance behind the line as the grid slot
       const startD = slotAlong(k) * (L / road.length);
-      return { code, lap, L, d: startD, hint: -1, off: 0, tag, home: [-1.2, 1.2][k % 2], v: 0, lane: laneOf(k), laneTarget: laneOf(k), pace: pace * (0.985 + Math.random() * 0.02), react: 0.15 + Math.random() * 0.35, model, finished: null, laps: 0, lapStart: 0, best: null };
+      return { code, lap, L, d: startD, hint: -1, off: 0, tag, home: [-1.2, 1.2][k % 2], v: 0, lane: laneOf(k), laneTarget: laneOf(k), pace: pace * (0.985 + Math.random() * 0.02), react: 0.15 + Math.random() * 0.35, model, finished: null, laps: 0, lapStart: 0, best: null,
+        tyre: { compound: wet && wet[1] > 0.18 ? bestTyre(wet[1]) : (i < 10 ? (Math.random() < 0.6 ? "MEDIUM" : "SOFT") : (Math.random() < 0.5 ? "HARD" : "MEDIUM")), wear: 0 }, stops: 0, pit: null, used: [], defendT: 0, pitPlan: null, pitAt: 0.8 + Math.random() * 0.25, wearMul: 0.9 + Math.random() * 0.2, gamble: Math.random() * 0.06 };
     });
+    rivals.forEach((r) => r.used.push(r.tyre.compound));
     if (quali) { rivals[0].d = 0; rivals[0].ghostT = laps[settings.ghost].t.map((t) => t - laps[settings.ghost].t[0]); }
     phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null; flyingFrom = null;
     drsZone = null; drsEligible = false; drsOpen = false; drsWanted = false; tow = 0; lightsShown = 0;
@@ -382,7 +448,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
 
   const summary = () => (quali
     ? `Ghost: ${name(settings.ghost)}, ${lapTime(laps[settings.ghost].lap_time)} · aids ${settings.assist ? "on" : "off"}`
-    : `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals · aids ${settings.assist ? "on" : "off"}`);
+    : `${settings.laps} lap${settings.laps > 1 ? "s" : ""} · ${settings.cars} cars · ${settings.level} rivals · ${{ dry: "dry", real: wasWet ? "real weather (rain)" : "real weather (dry)", showers: "showers" }[settings.weather]} · tyre wear ${["off", "normal", "fast"][settings.wear]} · aids ${settings.assist ? "on" : "off"}`);
   const option = (id, label, values, current) => `<label>${label}<select id="${id}">${values.map(([v, t]) => `<option value="${v}" ${String(v) === String(current) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
   const showMenu = (view) => {
     phase = "ready";
@@ -403,7 +469,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           <div class="d-settings">
             ${quali ? option("s-ghost", "Ghost", order.map((c, i) => [c, `P${i + 1} ${c} · ${lapTime(laps[c].lap_time)}`]), settings.ghost) : `
             ${option("s-team", "Your team", order.map((c) => [c, `${race.drivers?.[c]?.team || c} (${c})`]), settings.team)}
-            ${option("s-laps", "Laps", [1, 3, 5, 10].map((n) => [n, String(n)]), settings.laps)}
+            ${option("s-laps", "Laps", [1, 3, 5, 10, 15, 20].map((n) => [n, String(n)]), settings.laps)}
+            ${option("s-weather", "Weather", [["dry", "Dry"], ["real", wasWet ? "Real weather (it rained)" : "Real weather (it was dry)"], ["showers", "Random showers"]], settings.weather)}
+            ${option("s-tyre", "Start tyre", ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"].map((c) => [c, COMPOUNDS[c].name]), settings.tyre)}
+            ${option("s-wear", "Tyre wear", [["0", "Off"], ["1", "Normal"], ["2", "Fast (more pit stops)"]], String(settings.wear))}
             ${option("s-level", "Rivals", Object.keys(PACE).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), settings.level)}
             ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
             ${option("s-cars", "Cars", [6, 10, 20].map((n) => [n, String(n)]), settings.cars)}`}
@@ -423,7 +492,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           <button class="d-menu-btn primary" id="startbtn">${quali ? "Start your lap" : "Start the race"}</button>
           <button class="d-menu-btn" data-view="circuits">Choose a circuit</button>
           <button class="d-menu-btn" data-view="settings">Settings</button>
-          <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : "↑ gas · ↓ brake · ← → steer · E DRS · 🎥 camera · Enter to start"}</p>
+          <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : (quali ? "↑ gas · ↓ brake · ← → steer · E DRS · Enter to start" : "↑ gas · ↓ brake · ← → steer · E DRS · P box · T pick tyre · Enter to start")}</p>
         </div>`;
     }
     els.overlay.innerHTML = html;
@@ -434,7 +503,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       if (btn.dataset.view === "apply") {
         const v = (id) => els.overlay.querySelector(`#${id}`).value;
         if (quali) Object.assign(settings, { ghost: v("s-ghost"), team: v("s-ghost"), assist: v("s-assist") === "1" });
-        else Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1" });
+        else Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1", weather: v("s-weather"), tyre: v("s-tyre"), wear: Number(v("s-wear")) });
         if (mobile) settings.steering = v("s-steer");
         saveSettings(); setup(); return;
       }
@@ -494,8 +563,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           <div><small>Best lap</small><b class="${fastest === player ? "purple" : ""}">${bestLap ? lapTime(bestLap) : "–"}</b></div>
         </div>
         <div class="d-res-table"><table class="mini">
-          <tr><th>Pos</th><th>Driver</th><th>Time</th><th>Best lap</th></tr>
-          ${rows.map((c, i) => `<tr class="${c === player ? "me" : ""}"><td>${i + 1}</td><td><i class="d-dot" style="background:${c === player ? "#ffd400" : race.drivers?.[c.code]?.color || "#888"}"></i>${c === player ? "You" : esc(name(c.code))}</td><td>${gapOf(c)}</td><td class="${c === fastest ? "purple" : ""}">${c.best ? lapTime(c.best) : "–"}</td></tr>`).join("")}
+          <tr><th>Pos</th><th>Driver</th><th>Time</th><th>Best lap</th><th>Tyres</th></tr>
+          ${rows.map((c, i) => `<tr class="${c === player ? "me" : ""}"><td>${i + 1}</td><td><i class="d-dot" style="background:${c === player ? "#ffd400" : race.drivers?.[c.code]?.color || "#888"}"></i>${c === player ? "You" : esc(name(c.code))}</td><td>${gapOf(c)}</td><td class="${c === fastest ? "purple" : ""}">${c.best ? lapTime(c.best) : "–"}</td><td>${(c.used || []).map((u) => `<em class="d-cmp" style="--tc:${COMPOUNDS[u].color}">${COMPOUNDS[u].short}</em>`).join("")}</td></tr>`).join("")}
         </table></div>
         ${lapTimes.length > 1 ? `<p class="muted">Your laps: ${lapTimes.map((t) => `<span class="${t === bestLap ? "purple" : ""}">${lapTime(t)}</span>`).join(" · ")}</p>` : ""}
         <button class="btn primary big" id="again">Race again</button>
@@ -536,6 +605,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const onKey = (down) => (e) => {
     if (down && (e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight") && phase === "run") { e.preventDefault(); toggleDrs(); return; }
     if (down && e.code === "KeyM") { soundBtn.click(); return; }
+    if (down && e.code === "KeyP" && !quali) { e.preventDefault(); callBox(); return; }
+    if (down && e.code === "KeyT" && !quali) { e.preventDefault(); cycleTyre(); return; }
     if (down && e.code === "Enter" && document.activeElement?.tagName !== "SELECT") {
       if (phase === "intro") { skipIntro(); return; }
       if (phase === "ready" && els.overlay.querySelector("#startbtn")) { startIntro(); return; }
@@ -561,6 +632,27 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
 
   target.querySelector("#drsbtn").addEventListener("pointerdown", (e) => { e.preventDefault(); toggleDrs(); });
+  // Pit stops: call the car in, and pick the tyre for the stop
+  const callBox = () => {
+    if (phase !== "run" || player.pit || player.finished) return;
+    if (player.car.lap >= settings.laps - 1 && !boxCalled) { say("No stop on the last lap"); return; }
+    boxCalled = !boxCalled;
+    say(boxCalled ? `Box, box! ${COMPOUNDS[nextTyre].name}s ready` : "Stay out");
+  };
+  const adviceGiven = new Set();
+  const tyreAdvice = (t) => {
+    const advise = (key, text, tyre) => { if (adviceGiven.has(key)) return; adviceGiven.add(key); say(text); if (tyre) nextTyre = tyre; };
+    if (isSlick(t.compound) && wetNow > 0.22) advise("rain", "It's raining! Box for inters (press BOX)", wetNow > 0.7 ? "WET" : "INTERMEDIATE");
+    else if (t.compound === "INTERMEDIATE" && wetNow > 0.75) advise("heavy", "Heavy rain: full wets are faster", "WET");
+    else if (!isSlick(t.compound) && wetNow < 0.12 && (wet ? wetAt(wet, player.car.lap + 1.5) : 0) < 0.15) advise("dry", "Track is drying: box for slicks", "MEDIUM");
+    else if (settings.wear && t.wear > 0.78 && player.car.lap < settings.laps - 1) advise(`worn${player.stops}`, "Tyres are going off: box this lap?");
+  };
+  const cycleTyre = () => {
+    nextTyre = ORDER[(ORDER.indexOf(nextTyre) + 1) % ORDER.length];
+    if (boxCalled) say(`${COMPOUNDS[nextTyre].name}s ready`);
+  };
+  target.querySelector("#boxbtn").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); callBox(); });
+  target.querySelector("#nexttyre").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); cycleTyre(); });
   // Sound on/off
   const soundBtn = target.querySelector("#t-snd");
   const showSound = () => { soundBtn.textContent = audio && !audio.muted ? "🔊" : "🔇"; };
@@ -669,6 +761,26 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     g.fillText(player.car.v < 0.5 && phase !== "run" ? "N" : String(gear), 280, 94);
     g.font = "700 14px system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.6)"; g.fillText("GEAR", 280, 146);
   };
+  const tyreCtx = target.querySelector("#tyrecv").getContext("2d");
+  const drawTyre = () => {
+    const t = player.tyre; const info = COMPOUNDS[t.compound];
+    const life = Math.max(0, 1 - t.wear);
+    const g = tyreCtx; g.clearRect(0, 0, 88, 88);
+    g.lineWidth = 10; g.lineCap = "round";
+    g.strokeStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.arc(44, 44, 36, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = life > 0.35 ? info.color : life > 0.15 ? "#ff9a3b" : "#ff3b3b";
+    g.beginPath(); g.arc(44, 44, 36, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.01, life)); g.stroke();
+    g.fillStyle = "#16161c"; g.beginPath(); g.arc(44, 44, 27, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = info.color; g.lineWidth = 4; g.beginPath(); g.arc(44, 44, 22, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = "#fff"; g.font = "900 22px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(info.short, 44, 45);
+    els.tyrename.textContent = info.name;
+    els.tyrewear.textContent = settings.wear ? `${Math.round(life * 100)}% left` : "No wear";
+    els.wxline.textContent = wetNow < 0.05 ? "☀ Dry" : wetNow < 0.25 ? "🌦 Damp" : wetNow < 0.6 ? "🌧 Wet" : "⛈ Heavy rain";
+    els.nexttyre.textContent = COMPOUNDS[nextTyre].short;
+    els.nexttyre.style.setProperty("--tc", COMPOUNDS[nextTyre].color);
+    els.boxbtn.classList.toggle("on", boxCalled || !!player.pit);
+    els.boxbtn.textContent = player.pit ? "IN PIT" : boxCalled ? "BOXING" : "BOX";
+  };
   const drawTower = (rows) => {
     const me = rows.indexOf(player);
     const show = mobile ? rows.map((c, i) => i).filter((i) => i < 1 || Math.abs(i - me) <= 1) : rows.map((c, i) => i).filter((i) => i < 3 || Math.abs(i - me) <= 2);
@@ -677,7 +789,9 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       if (i - lastI > 1) html += '<div class="d-gap">⋯</div>';
       const c = rows[i];
       const col = c === player ? "#ffd400" : race.drivers?.[c.code]?.color || "#888";
-      html += `<div class="${c === player ? "me" : ""}"><b>${i + 1}</b><i style="background:${col}"></i>${c === player ? "YOU" : esc(c.code)}</div>`;
+      const ty = c.tyre ? COMPOUNDS[c.tyre.compound] : null;
+      const tag = c.pit ? '<em class="d-inpit">PIT</em>' : ty && !quali ? `<em class="d-cmp" style="--tc:${ty.color}">${ty.short}</em>` : "";
+      html += `<div class="${c === player ? "me" : ""}"><b>${i + 1}</b><i style="background:${col}"></i>${c === player ? "YOU" : esc(c.code)}${tag}</div>`;
       lastI = i;
     }
     els.tower.innerHTML = html;
@@ -732,12 +846,62 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const pLane = road.locate(player.car.x, player.car.z, player.car.hint).offset;
     const CAR = 5.8; const WIDE = 2.3; const LANES = [-3.6, -1.2, 1.2, 3.6];
     const cars = () => [...rivals.map((o) => ({ ref: o, prog: rivalProgress(o), v: o.v, lane: o.lane })), { ref: player, prog: pProg, v: player.car.v, lane: pLane }];
+    const zonesOn = (along) => zones.find((z) => inZone(z, along));
     for (const r of rivals) {
       if (raceT < r.react) continue;
       const dd = ((r.d % r.L) + r.L) % r.L;
-      let target = (interp(r.lap.d, r.lap.speed, dd) / 3.6) * r.pace;
+      const profile = interp(r.lap.d, r.lap.speed, dd);
+      let target = (profile / 3.6) * r.pace;
       const myProg = rivalProgress(r);
-      const all = cars().filter((o) => o.ref !== r);
+      const along = ((myProg % road.length) + road.length) % road.length;
+      const all = cars().filter((o) => o.ref !== r && !o.ref.pit);
+      // Tyres: wear, grip and the weather slow them down in corners most
+      const g = tyreGrip(r.tyre.compound, r.tyre.wear, wetNow);
+      target *= profile < 270 ? Math.sqrt(g) : 0.55 + 0.45 * Math.sqrt(g);
+      if (!r.finished) r.tyre.wear += wearFor(r.tyre.compound, r.v * dt, { wet: wetNow, rate: settings.wear }) * r.wearMul;
+      // Strategy: stop for worn tyres, or for the right tyre when it rains or dries
+      const lapsLeft = settings.laps - myProg / road.length;
+      if (!r.pit && !r.pitPlan && !r.finished && lapsLeft > 1.05) {
+        const kmLeft = (lapsLeft * road.length) / 1000;
+        const dry = kmLeft < COMPOUNDS.SOFT.lifeKm * 0.85 / Math.max(1, settings.wear) ? "SOFT" : kmLeft < COMPOUNDS.MEDIUM.lifeKm * 0.85 / Math.max(1, settings.wear) ? "MEDIUM" : "HARD";
+        const want = bestTyre(wetNow, dry);
+        const weatherCall = tyreGrip(want, 0, wetNow) - g > 0.07 + r.gamble;
+        const wornCall = settings.wear && r.tyre.wear > r.pitAt && kmLeft > road.length / 1000 * 0.8;
+        if (weatherCall || wornCall) r.pitPlan = isSlick(want) && isSlick(r.tyre.compound) && want === r.tyre.compound && wornCall ? (dry === "HARD" ? "MEDIUM" : dry) : want;
+      }
+      if (r.pitPlan && !r.pit && along > road.length - PIT_IN && along < road.length - PIT_IN + 80) { r.pit = { state: "in" }; r.laneTarget = RIVAL_PIT_LANE; }
+      if (r.pit) {
+        r.laneTarget = RIVAL_PIT_LANE;
+        r.lane += Math.max(-dt * 2.2, Math.min(dt * 2.2, r.laneTarget - r.lane));
+        if (r.pit.state === "in" && along > 10 && along < road.length * 0.5) { r.pit.state = "stop"; r.pit.t = 2.2 + Math.random() * 1.0; r.v = 0; }
+        if (r.pit.state === "stop") {
+          r.v = 0; r.pit.t -= dt;
+          if (r.pit.t <= 0) { r.tyre = { compound: r.pitPlan, wear: 0 }; r.used.push(r.pitPlan); r.stops += 1; r.pitPlan = null; r.pit.state = "out"; }
+          continue;
+        }
+        if (r.pit.state === "out" && along > PIT_OUT && along < road.length * 0.5) { r.pit = null; r.laneTarget = r.home; }
+        target = Math.min(target, PIT_SPEED);
+        const a = r.v < target ? accel(r.v, { throttle: true }) : -32;
+        r.v = Math.max(0, Math.min(Math.max(target, 0), r.v + a * dt));
+        if (a < 0) r.v = Math.max(r.v, target);
+        r.d += r.v * dt;
+        if (!r.finished && r.d >= settings.laps * r.L) { r.finished = raceT; finishOrder.push(r); }
+        continue;
+      }
+      // Racecraft: a tow behind a car, DRS within a second, and defending from you
+      const inFront = all.filter((o) => o.prog > myProg && o.prog - myProg < 40 && Math.abs(o.lane - r.lane) < 2.6).sort((x, y) => x.prog - y.prog)[0];
+      if (inFront && profile > 230) target *= 1 + 0.03 * (1 - (inFront.prog - myProg) / 40);
+      const zone = zonesOn(along);
+      if (zone && r.laps >= 1 && profile > 230) {
+        const gapAhead = Math.min(...all.filter((o) => o.prog > myProg).map((o) => o.prog - myProg), Infinity);
+        if (gapAhead / Math.max(r.v, 20) < 1) target *= 1.045;
+      }
+      r.defendT -= dt;
+      const youBehind = myProg - pProg;
+      if (youBehind > 5 && youBehind < 22 && r.defendT <= 0 && r.lane === r.laneTarget && Math.abs(pLane - r.lane) > 1.2) {
+        const cover = LANES.filter((l) => Math.abs(l - r.lane) < 2.5 && Math.abs(l - r.lane) > 0.5).sort((x, y) => Math.abs(x - pLane) - Math.abs(y - pLane))[0];
+        if (cover != null && Math.abs(cover - pLane) < Math.abs(r.lane - pLane)) { r.laneTarget = cover; r.defendT = 7; }
+      }
       const blocking = (lane, from, to) => all.find((o) => Math.abs(o.lane - lane) < WIDE && o.prog - myProg > from && o.prog - myProg < to);
       // Follow the car in front in my lane...
       const ahead = all.filter((o) => Math.abs(o.lane - r.lane) < WIDE && o.prog > myProg && o.prog - myProg < 18).sort((x, y) => x.prog - y.prog)[0];
@@ -866,12 +1030,41 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         }
       }
       const dragCut = (drsOpen ? 0.3 : 0) + tow * 0.32;
+      // Weather follows the leader's lap; grip from the tyre, its wear and the wetness
+      const leadLaps = Math.max(playerProgress(), ...rivals.map(rivalProgress)) / road.length;
+      wetNow = wet ? wetAt(wet, Math.max(0, leadLaps)) : 0;
+      const pt = player.tyre;
+      const gripMul = quali ? 1 : tyreGrip(pt.compound, pt.wear, wetNow);
+      if (phase === "run" && !player.finished) tyreAdvice(pt);
+      // Pit lane: in at the end of the lap, stop just past the line, out at the end of the pit lane
+      if (phase === "run" && boxCalled && !player.pit && pc.along > road.length - PIT_IN && pc.along < road.length - PIT_IN + 80) {
+        player.pit = { state: "in" }; drsOpen = false; say("Pit lane: speed limiter on");
+      }
+      const pit = player.pit;
+      if (pit?.state === "in" && pc.along > 10 && pc.along < road.length * 0.5) { pit.state = "stop"; pit.t = 2.1 + Math.random() * 0.6; pit.total = pit.t; pc.v = 0; }
+      if (pit?.state === "stop") {
+        pc.v = 0; pit.t -= dt;
+        say(`Tyre change ${Math.max(0, pit.total - pit.t).toFixed(1)}s`);
+        if (pit.t <= 0) {
+          player.tyre = { compound: nextTyre, wear: 0 }; player.stops += 1; player.used.push(nextTyre);
+          pit.state = "out"; boxCalled = false; adviceGiven.clear();
+          say(`${pit.total.toFixed(1)}s stop · ${COMPOUNDS[nextTyre].name}s`);
+          nextTyre = isSlick(nextTyre) ? (nextTyre === "HARD" ? "MEDIUM" : "HARD") : nextTyre;
+        }
+      }
+      if (pit?.state === "out" && pc.along > PIT_OUT && pc.along < road.length * 0.5) { player.pit = null; say("Pit exit"); }
       const sub = 3;
       for (let i = 0; i < sub; i += 1) {
-        const control = phase === "done"
-          ? { throttle: pc.v < 25, brake: pc.v > 30, steer: 0, assist: true }
-          : { throttle: input.throttle || !!pad?.throttle, brake: input.brake || !!pad?.brake, steer: steerValue, assist: settings.assist, dragCut };
+        if (pit?.state === "stop") break;
+        let control;
+        if (phase === "done") control = { throttle: pc.v < 25, brake: pc.v > 30, steer: 0, assist: true, gripMul };
+        else if (player.pit) {
+          // The pit limiter drives the car down the pit lane
+          const bot = botInput(pc, road, PIT_LANE, gripMul);
+          control = { throttle: pc.v < PIT_SPEED - 0.5, brake: pc.v > PIT_SPEED + 1.5, steer: bot.steer, assist: false, gripMul };
+        } else control = { throttle: input.throttle || !!pad?.throttle, brake: input.brake || !!pad?.brake, steer: steerValue, assist: settings.assist, dragCut, gripMul };
         const ev = stepCar(pc, control, road, dt / sub);
+        if (!quali && phase === "run") pt.wear += wearFor(pt.compound, pc.v * dt / sub, { slip: pc.slip, wet: wetNow, rate: settings.wear });
         if (ev.includes("wall")) { say("Into the barrier!"); shake = 0.6; audio?.thud(1); }
         if (ev.includes("lap") && phase === "run" && quali) {
           if (pc.lap === 0 && flyingFrom == null) { flyingFrom = raceT; lapStartT = raceT; say("Flying lap!"); target.querySelector("#lapno").textContent = "FLYING"; }
@@ -905,6 +1098,16 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const color = pc.surface === "grass" ? "#9b8a62" : "#e6e6e6";
       puff(rear.clone().addScaledVector(side, 0.8), color, 1.2);
       puff(rear.clone().addScaledVector(side, -0.8), color, 1.2);
+    }
+    // Spray off the tyres in the wet
+    if (wetNow > 0.25 && phase !== "ready") {
+      const sprayFrom = (pos, heading, v) => {
+        if (v < 25 || Math.random() > wetNow * 0.8) return;
+        const back = pos.clone().add(new THREE.Vector3(-Math.sin(heading) * 2.6, 0.5, -Math.cos(heading) * 2.6));
+        puff(back, "#c9d2dd", 1.6 + wetNow * 1.4);
+      };
+      sprayFrom(pm.position, pc.heading, pc.v);
+      for (const r of rivals) if (r.model.position.distanceTo(pm.position) < 70) sprayFrom(r.model.position, r.model.rotation.y, r.v);
     }
     updateSmoke(dt);
 
@@ -955,6 +1158,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     }
     if (camMode === "chase" && phase === "run" && pc.v > 40) camera.position.y += Math.sin(now * 0.09) * Math.min(0.015, (pc.v - 40) * 0.0003);
     camera.lookAt(look);
+    applyWeather(dt, camera.position);
     camera.fov = fov; camera.updateProjectionMatrix();
     sun.position.copy(pos).addScaledVector(sunDirection, 300);
     sun.target.position.copy(pos);
@@ -963,6 +1167,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     // HUD
     hudTick -= dt;
     throttleLevel += Math.max(-dt * 5, Math.min(dt * 5, ((input.throttle || pad?.throttle) && !player.car.braking && phase === "run" ? 1 : 0) - throttleLevel));
+    if (!quali && hudTick > 0.15) drawTyre();
     els.drs.className = `d-drs ${drsOpen ? "open" : drsZone && drsEligible ? "ready" : ""}`;
     els.tow.className = `d-tow ${tow > 0.15 && phase === "run" ? "on" : ""}`;
     els.drsbtn.classList.toggle("ready", !!(drsZone && drsEligible && !drsOpen));
