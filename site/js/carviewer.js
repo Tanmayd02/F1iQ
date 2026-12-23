@@ -26,12 +26,12 @@ export function mountCar(container, scheme) {
   const floor = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshStandardMaterial({ color: "#26262f", roughness: 0.6 }));
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
-  let car = buildCar(scheme, "#ff3b3b");
+  let car = buildCar(scheme, "#ff3b3b", { lod: "show" });
   scene.add(car);
   /** Repaint the car: swap in one with the new colours, keeping its angle. */
   const setScheme = (next) => {
     const old = car;
-    car = buildCar(next, "#ff3b3b");
+    car = buildCar(next, "#ff3b3b", { lod: "show" });
     scene.add(car);
     scene.remove(old);
     disposeCar(old);

@@ -4,6 +4,7 @@ import { livery } from "../liveries.js";
 import { cleanup } from "../lifecycle.js";
 import { RULES, SOURCES, carSeasons, carsOf, findCar, carName } from "../cars/cardata.js";
 import { STATUS, NO_FILTERS, facts, filterCars, isFiltered, matchingLiveries, missingFacts } from "../cars/catalog.js";
+import { photoFor, photoUrl } from "../cars/photos.js";
 import { sideView, topView, frontView, sheet } from "../cars/blueprint.js";
 
 const SUSPENSION = { push: "Push-rod", pull: "Pull-rod" };
@@ -12,6 +13,10 @@ const standardScheme = (car) => car.scheme || livery(car.team);
 /** The team's paint layout in another livery's colours. */
 const schemeFor = (car, special) => (special?.scheme ? { ...standardScheme(car), extra: undefined, rules: livery(car.team).rules, ...special.scheme } : standardScheme(car));
 const swatch = (s) => `<span class="cg-swatch" aria-hidden="true"><i style="background:${s.base}"></i><i style="background:${s.second}"></i><i style="background:${s.accent}"></i></span>`;
+const photoCreditLine = (p) => `Photo: <a href="${p.page}" target="_blank" rel="noopener">${esc(p.artist)}</a>, ${p.licenseUrl ? `<a href="${p.licenseUrl}" target="_blank" rel="noopener">${esc(p.license)}</a>` : esc(p.license)}, via Wikimedia Commons`;
+const photoImg = (p, width, cls) => `<img class="${cls}" src="${photoUrl(p, width)}" alt="${esc(p.caption)}" loading="lazy" style="object-position:${p.focus || "50% 60%"}">`;
+/** A photo that won't load (offline, or removed) gives way to the colours behind it. */
+const dropBrokenPhotos = (box) => box.querySelectorAll("img").forEach((img) => img.addEventListener("error", () => img.remove()));
 const sourceLinks = (ids) => ids.map((id) => `<a href="${SOURCES[id][1]}" target="_blank" rel="noopener">${esc(SOURCES[id][0])}</a>`).join(" · ");
 const seasonToggle = (season, id = "", withAll = false) => `<div class="toggle">${[...carSeasons, ...(withAll ? ["all"] : [])].map((s) => `<a href="#/cars/${s}${id && findCar(s, id) ? `/${id}` : ""}" class="${s === season ? "active" : ""}">${s === "all" ? "Both" : s}</a>`).join("")}</div>`;
 const tag = (status, label = STATUS[status][0]) => `<span class="fact-tag ${status}" title="${esc(STATUS[status][1])}">${esc(label)}</span>`;
@@ -83,10 +88,10 @@ function renderIndex(app, years, data) {
 
   const $ = (q) => app.querySelector(q);
   const card = (car) => {
-    const s = standardScheme(car); const missing = missingFacts(car);
+    const s = standardScheme(car); const missing = missingFacts(car); const photo = photoFor(car);
     const hits = matchingLiveries(car, filters.query, driversOf(car));
     return `<a class="team-card" href="#/cars/${car.season}/${car.id}" style="--b:${s.base};--s:${s.second};--a:${s.accent}">
-        <div class="tc-livery"><span></span><span></span><span></span></div>
+        <div class="tc-livery${photo ? " has-photo" : ""}"><span></span><span></span><span></span>${photo ? photoImg(photo, 500, "tc-photo") : ""}</div>
         <div class="tc-body"><div class="pc-pos">${both ? `${car.season} · ` : ""}${esc(carName(car))}</div><div class="pc-name">${esc(car.chassis)}</div>
         <div class="pc-team">${esc(car.engine.name)}</div>
         <div class="pc-stats"><span><b>${car.specials.length}</b> special ${car.specials.length === 1 ? "livery" : "liveries"}</span></div>
@@ -102,6 +107,7 @@ function renderIndex(app, years, data) {
     $("#car-count").innerHTML = `${shown.length} of ${cars.length} cars${more ? ` · ${more}` : ""}`;
     $("#car-clear").hidden = !isFiltered(filters);
     $("#car-cards").innerHTML = shown.map(card).join("") || `<div class="empty" style="grid-column:1/-1">No ${both ? "" : `${years[0]} `}cars match.${more ? ` There ${elsewhere === 1 ? "is" : "are"} ${more}.` : ""}</div>`;
+    dropBrokenPhotos($("#car-cards"));
     $("#car-table").hidden = !shown.length;
     $("#car-table tbody").innerHTML = shown.map(row).join("");
   };
@@ -148,6 +154,7 @@ function renderCar(app, car, data, isCurrent) {
   const prev = peers[(at - 1 + peers.length) % peers.length]; const next = peers[(at + 1) % peers.length];
   const s0 = standardScheme(car);
   const others = [...(car.earlier || []), ...car.specials]; // every livery card after the standard one
+  const thumb = (x) => { const p = photoFor(car, x); return p ? photoImg(p, 500, "livery-thumb") : '<span class="livery-thumb none">No free photo yet</span>'; };
   const worn = (x) => x.when || (x.round ? `${x.gp} Grand Prix` : x.gp);
   const sameMaker = peers.filter((c) => c !== car && c.engine.maker === car.engine.maker);
   const ruleRows = [
@@ -171,10 +178,11 @@ function renderCar(app, car, data, isCurrent) {
     ${standing ? `<div class="grid cols-4 stats-2" style="margin-top:12px">${[["Championship", `P${standing.standing_position}`], ["Points", num(standing.total_points)], ["Wins", standing.wins], ["Podiums", standing.podiums]].map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}</div>` : ""}
 
     <div class="panel" style="margin-top:16px"><h2>Liveries</h2>
-      <p class="muted" style="margin:0 0 12px">Pick one to repaint the 3D car and the blueprint.</p>
+      <p class="muted" style="margin:0 0 12px">Pick one to see the real car and repaint the 3D car and the blueprint.</p>
+      <figure class="livery-photo" id="livery-photo"></figure>
       <div class="livery-grid" id="liveries">
-        <button class="livery-card active" data-k="-1" aria-pressed="true">${swatch(s0)}<b>Standard</b><span class="muted">${esc(car.when || "Most of the season")}</span><span>${esc(car.look)}</span>${tag("estimated", "Colours estimated")}</button>
-        ${others.map((x, i) => `<button class="livery-card" data-k="${i}" aria-pressed="false" ${x.scheme ? "" : "disabled"}>${x.scheme ? swatch(schemeFor(car, x)) : '<span class="cg-swatch unknown" aria-hidden="true"></span>'}<b>${esc(x.title)}</b><span class="muted">${esc(worn(x))}</span><span>${esc(x.text)}</span>${x.scheme ? tag("estimated", "Colours estimated") : tag("unknown", "Colours not confirmed")}</button>`).join("")}
+        <button class="livery-card active" data-k="-1" aria-pressed="true">${thumb(null)}${swatch(s0)}<b>Standard</b><span class="muted">${esc(car.when || "Most of the season")}</span><span>${esc(car.look)}</span>${tag("estimated", "Colours estimated")}</button>
+        ${others.map((x, i) => `<button class="livery-card" data-k="${i}" aria-pressed="false" ${x.scheme || photoFor(car, x) ? "" : "disabled"}>${thumb(x)}${x.scheme ? swatch(schemeFor(car, x)) : '<span class="cg-swatch unknown" aria-hidden="true"></span>'}<b>${esc(x.title)}</b><span class="muted">${esc(worn(x))}</span><span>${esc(x.text)}</span>${x.scheme ? tag("estimated", "Colours estimated") : tag("unknown", "Colours not confirmed")}</button>`).join("")}
       </div>
       <div class="controls" style="margin:12px 0 0" id="livery-link" hidden></div>
       ${car.specials.length ? "" : '<p class="note">We found no special edition for this car.</p>'}
@@ -216,7 +224,14 @@ function renderCar(app, car, data, isCurrent) {
     const hero = $("#hero");
     hero.style.setProperty("--c1", s.base); hero.style.setProperty("--c2", s.second);
     hero.style.setProperty("--stripe", `linear-gradient(90deg,${s.base},${s.second},${s.accent})`);
-    $("#scheme-note").textContent = `${special ? special.title : "Standard"} colours, simplified. Logos and artwork are left out, so this isn't the official livery.`;
+    $("#scheme-note").textContent = special && !special.scheme
+      ? `The 3D car shows the standard colours: our sources don't describe the ${special.title} colours.`
+      : `${special ? special.title : "Standard"} colours, simplified. Logos and artwork are left out, so this isn't the official livery.`;
+    const photo = photoFor(car, special);
+    $("#livery-photo").innerHTML = photo
+      ? `<a href="${photo.page}" target="_blank" rel="noopener">${photoImg(photo, 1280, "")}</a><figcaption>${esc(photo.caption)}<span class="credit">${photoCreditLine(photo)}</span></figcaption>`
+      : `<figcaption>We found no freely licensed photo of this livery. <a href="${SOURCES[special ? special.src : car.sources[0]][1]}" target="_blank" rel="noopener">See our source →</a></figcaption>`;
+    dropBrokenPhotos($("#livery-photo"));
     const link = $("#livery-link");
     link.hidden = !special?.round;
     link.innerHTML = special?.round ? `<a class="btn" href="#/race/${car.season}/${special.round}">See the ${esc(special.gp)} race →</a>` : "";
@@ -238,6 +253,7 @@ function renderCar(app, car, data, isCurrent) {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   });
+  dropBrokenPhotos($("#liveries"));
   paint();
   // The 3D engine is big, so it only loads once this page is already showing.
   import("../carviewer.js").then(({ mountCar }) => {
