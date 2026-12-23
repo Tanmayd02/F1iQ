@@ -252,7 +252,7 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
       { z: -0.6, x: side * 0.52, w: 0.22, yb: 0.17, yt: 0.47, n: 3 },
       { z: -1.2, x: side * 0.4, w: 0.14, yb: 0.14, yt: 0.36, n: 2.6 },
       { z: -1.55, x: side * 0.3, w: 0.07, yb: 0.14, yt: 0.26, n: 2.2 },
-    ], podPaint, low ? 10 : 16));
+    ], podPaint, low ? 10 : 24, low ? 4 : 10));
     // Radiator inlet
     darkParts.push(boxG(0.36, 0.18, 0.04, side * 0.6, 0.43, 0.77));
     // Mirrors on stalks
@@ -271,8 +271,19 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   floor.rotateX(Math.PI / 2);
   floor.translate(0, 0.09, 0);
   carbonParts.push(floor);
-  carbonParts.push(boxG(1.0, 0.22, 0.04, 0, 0.18, -2.1).rotateX(0));
-  for (const x of [-0.35, -0.12, 0.12, 0.35]) carbonParts.push(boxG(0.02, 0.2, 0.45, x, 0.18, -1.9));
+  // Diffuser: a ramp that kicks up behind the rear axle, split by strakes, with side fences
+  const ramp = plate(1.0, 0.62, 0.02, { camber: 0.0 });
+  ramp.rotateX(0.36); ramp.translate(0, 0.2, -1.92);
+  carbonParts.push(ramp);
+  for (const x of [-0.5, -0.3, -0.1, 0.1, 0.3, 0.5]) {
+    const strake = new THREE.Shape();
+    strake.moveTo(0, 0); strake.lineTo(0.62, 0); strake.lineTo(0.62, 0.26); strake.quadraticCurveTo(0.3, 0.1, 0, 0.03);
+    const sg = new THREE.ExtrudeGeometry(strake, { depth: 0.012, bevelEnabled: false });
+    sg.rotateY(-Math.PI / 2); sg.translate(x + 0.006, 0.09, -2.24);
+    carbonParts.push(sg);
+  }
+  // Rear crash structure under the wing
+  carbonParts.push(new THREE.CylinderGeometry(0.05, 0.08, 0.36, 10).rotateX(Math.PI / 2).translate(0, 0.33, -2.18));
 
   // Cockpit opening and headrest
   darkParts.push(loft([
@@ -344,8 +355,10 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   carbonParts.push(beam);
   for (const side of [-1, 1]) {
     const ep = new THREE.Shape();
-    ep.moveTo(0, 0); ep.lineTo(0.62, 0); ep.lineTo(0.66, 0.55); ep.quadraticCurveTo(0.35, 0.78, 0.02, 0.72);
-    const epG = new THREE.ExtrudeGeometry(ep, { depth: 0.02, bevelEnabled: false });
+    ep.moveTo(0.08, 0); ep.lineTo(0.5, 0); ep.quadraticCurveTo(0.6, 0.2, 0.6, 0.5);
+    ep.quadraticCurveTo(0.58, 0.68, 0.38, 0.7); ep.quadraticCurveTo(0.12, 0.66, 0.02, 0.58);
+    ep.quadraticCurveTo(-0.02, 0.3, 0.08, 0);
+    const epG = new THREE.ExtrudeGeometry(ep, { depth: 0.016, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 1, curveSegments: low ? 4 : 10 });
     epG.rotateY(-Math.PI / 2);
     epG.translate(side * 0.51 + 0.01, 0.4, -2.62);
     paintParts.push(colorize(epG, luminance(scheme.base) > 0.75 ? second : base));
@@ -353,6 +366,15 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   carbonParts.push(boxG(0.03, 0.42, 0.06, -0.06, 0.66, -2.2));
   carbonParts.push(boxG(0.03, 0.42, 0.06, 0.06, 0.66, -2.2));
   darkParts.push(boxG(0.08, 0.08, 0.12, 0, 1.03, -2.1)); // DRS pod
+  darkParts.push(boxG(0.98, 0.025, 0.012, 0, 1.03, -2.09)); // gurney flap on the top flap
+  if (!low) {
+    // Brake ducts and winglets inside each rear wheel, and bargeboard fins ahead of the sidepods
+    for (const side of [-1, 1]) {
+      carbonParts.push(boxG(0.1, 0.2, 0.34, side * 0.6, 0.36, -1.6));
+      carbonParts.push(plate(0.14, 0.16, 0.012, { camber: 0.01 }).translate(side * 0.62, 0.52, -1.62));
+      for (let k = 0; k < 3; k += 1) carbonParts.push(boxG(0.012, 0.18 - k * 0.03, 0.22, side * (0.42 + k * 0.07), 0.2, 1.0 - k * 0.12));
+    }
+  }
 
   // Rain light
   const rain = boxG(0.12, 0.05, 0.02, 0, 0.33, -2.3);
