@@ -151,6 +151,10 @@ Then open http://localhost:8000. Pages:
   career stats, records and fun facts worked out from the results, a Wikipedia bio and
   photo, and (for teams) a 3D car in the team's colours. Each driver also has a
   season page with qualifying, race positions and points against their teammate.
+- **Cars**: every 2025 and 2026 car with its engine, suspension, special liveries (pick one to
+  repaint the 3D car) and a blueprint you can download. Search by team, driver, engine, livery or
+  race, and every fact is labelled as published, estimated or not confirmed. The facts and their sources are in
+  `site/js/cars/cardata.js`; the drawings are generic outlines inside the FIA limits.
 - **Compare**: two or more drivers' fastest qualifying laps raced on the track map, with
   video recording, plus a whole-season **head-to-head** (qualifying gap, race pace, tyre wear).
 - **History**: every season since 1950 with podiums, poles and final standings.

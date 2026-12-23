@@ -467,6 +467,17 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   return car;
 }
 
+/** Free a car made by buildCar. The textures and materials every car shares are kept. */
+export function disposeCar(car) {
+  const keep = new Set([...Object.values(shared || {}), ...sidewallCache.values()]);
+  const cached = new Set(geometryCache.values());
+  car.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!cached.has(o.geometry)) o.geometry.dispose();
+    if (!keep.has(o.material)) { o.material.map?.dispose(); o.material.dispose(); }
+  });
+}
+
 function colorize(geometry, color) {
   const g = geometry.index ? geometry : geometry;
   const n = g.attributes.position.count;
