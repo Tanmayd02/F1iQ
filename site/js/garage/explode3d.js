@@ -211,7 +211,7 @@ export function mountExploded(box, car, scheme, onPick = () => {}) {
     if (Math.abs(state.want - state.explode) > 0.001) { state.explode += (state.want - state.explode) * Math.min(1, dt * 7); apply(); dirty = true; }
     if (spin) { yaw += dt * 0.22; dirty = true; }
     if (dirty && box.clientWidth) {
-      dirty = false; let d = dist * (camera.aspect < 1.2 ? 1.2 / camera.aspect : 1) * (1 + state.explode * 0.42);
+      dirty = false; let d = dist * (camera.aspect < 1.2 ? 1.2 / camera.aspect : 1) * (1 + state.explode * 0.72);
       if (state.only) { box3.setFromObject(parts[state.only]); box3.getCenter(target); d = Math.max(1.6, box3.getSize(V(0, 0, 0)).length() * 1.9) * (camera.aspect < 1.2 ? 1.2 / camera.aspect : 1) * (dist / 7.6); } else target.set(0, 0.35 + state.explode * 0.2, -state.explode * 0.1);
       camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * d, target.y + Math.sin(pitch) * d, target.z + Math.cos(yaw) * Math.cos(pitch) * d); camera.lookAt(target); renderer.render(scene, camera);
     }

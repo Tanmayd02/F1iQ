@@ -45,7 +45,7 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
         <div class="g-map-tools" hidden><label><span></span><input type="range" min="1" max="${last}" value="${last}" data-round aria-label="Up to which race"></label></div>
         <div class="g-parts" role="group" aria-label="Parts">${COMPONENTS.map((c) => `<button data-part-id="${c.id}" style="--c:${c.colour}"><i></i>${c.name}</button>`).join("")}</div>
       </div><aside class="g-panel" id="g-panel" aria-live="polite"></aside></div>
-      <p class="sheet-note">${trust("drawn")} Every ${car.season} car shares this outline, because teams keep their real drawings secret. True of the ${esc(car.chassis)}: ${esc(ownLines(car).map((l, i) => (i ? l[0].toLowerCase() + l.slice(1) : l)).join("; "))}.</p>
+      <p class="sheet-note">${trust("drawn")} Every ${car.season} car shares this outline, because teams keep their real drawings secret. True of the ${esc(car.chassis)}: ${esc(ownLines(car).map((l) => l[0].toLowerCase() + l.slice(1)).join("; "))}.</p>
     </div>`;
   const $ = (q) => box.querySelector(q); const stage = $("#g-stage"); const panel = $("#g-panel");
   const until = () => updates.filter((u) => u.round <= round);
