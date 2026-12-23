@@ -16,12 +16,20 @@ test("every fact points at a real source, and unknowns stay unknown", () => {
   for (const [name, url] of Object.values(SOURCES)) { assert.ok(name); assert.match(url, /^https:\/\//); }
   for (const c of CARS) {
     assert.ok(c.sources.length, c.chassis);
-    for (const id of [...c.sources, ...c.specials.map((s) => s.src), ...RULES[c.season].sources]) assert.ok(SOURCES[id], `${c.chassis}: ${id}`);
-    for (const s of c.specials) {
+    for (const id of [...c.sources, ...[...c.specials, ...(c.earlier || [])].map((s) => s.src), ...RULES[c.season].sources]) assert.ok(SOURCES[id], `${c.chassis}: ${id}`);
+    for (const s of [...c.specials, ...(c.earlier || [])]) {
       if (s.scheme) for (const k of ["base", "second", "accent"]) assert.match(s.scheme[k], /^#[0-9a-f]{6}$/i, `${c.chassis} ${s.title}`);
       if (/don't describe the/.test(s.text)) assert.equal(s.scheme, null, `${c.chassis} ${s.title} must not invent colours`);
     }
   }
+});
+
+test("a car that changed its look mid-season shows the current one first", () => {
+  const c = findCar(2026, "cadillac");
+  assert.match(c.when, /Austrian/);
+  assert.equal(c.scheme.base, "#f2f2f2");
+  assert.equal(c.earlier.length, 1);
+  for (const x of CARS.filter((car) => car.earlier)) assert.ok(x.scheme && x.when && x.earlier.every((e) => e.when && e.scheme), x.chassis);
 });
 
 test("blueprints keep to the season's rules", () => {

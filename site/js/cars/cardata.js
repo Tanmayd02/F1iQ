@@ -1,6 +1,8 @@
 // Public facts about each season's cars. Every car lists where its facts come from.
 // Anything no public source confirms is left out, and the page says so.
 // Special liveries only get a colour scheme when a source describes the colours.
+// A car that changed its everyday look mid-season has `scheme` and `when` for the current
+// one, and lists the older ones in `earlier`. Those don't count as special editions.
 
 export const SOURCES = {
   fia26: ["FIA 2026 technical regulations, issue 16", "https://www.fia.com/system/files/documents/fia_2026_f1_regulations_-_section_c_technical_-_iss_16_-_2026-02-27.pdf"],
@@ -19,6 +21,9 @@ export const SOURCES = {
   tyres: ["Mercedes F1: 2026 tyre sizes", "https://www.mercedesamgf1.com/news/what-are-the-tyre-options-for-the-2026-qatar-gp"],
   tyres25: ["SportsFlux: 2025 and 2026 tyre sizes", "https://sportsflux.org/f1-tyres-explained/"],
   w17: ["Wikipedia: Mercedes W17", "https://en.wikipedia.org/wiki/Mercedes_W17"],
+  mac26: ["Wikipedia: Cadillac MAC-26", "https://en.wikipedia.org/wiki/Cadillac_MAC-26"],
+  mac26b: ["RacingNews365: why Cadillac changed its livery", "https://racingnews365.com/why-cadillac-has-changed-its-f1-livery-from-striking-debut-look"],
+  rb22: ["PlanetF1: RB22 first look", "https://www.planetf1.com/features/red-bull-rb22-first-look-conventional-layout-with-subtle-aero-innovations"],
   fw48: ["Wikipedia: Williams FW48", "https://en.wikipedia.org/wiki/Williams_FW48"],
   a526: ["Wikipedia: Alpine A526", "https://en.wikipedia.org/wiki/Alpine_A526"],
   r26: ["Wikipedia: Audi R26", "https://en.wikipedia.org/wiki/Audi_R26"],
@@ -33,9 +38,11 @@ export const SOURCES = {
   amr25: ["Wikipedia: Aston Martin AMR25", "https://en.wikipedia.org/wiki/Aston_Martin_AMR25"],
   vcarb02: ["Wikipedia: Racing Bulls VCARB 02", "https://en.wikipedia.org/wiki/Racing_Bulls_VCARB_02"],
   vcarb02b: ["PlanetF1: VCARB 02 uncovered", "https://www.planetf1.com/features/racing-bulls-vcarb-02-uncovered-more-than-meets-the-eye-for-red-bull-sister-team"],
-  rb21: ["Wikipedia: Red Bull RB21", "https://en.wikipedia.org/wiki/Red_Bull_Racing_RB21"],
   autosport25: ["Autosport: 2025 technical trends", "https://www.autosport.com/f1/news/the-prevailing-technical-trends-emerging-from-2025s-f1-launch-season/10697378/"],
   planet26: ["PlanetF1: 2026 suspension choices", "https://www.planetf1.com/f1-tech/push-rod-vs-pull-rod-how-f1-teams-are-shaping-2026-suspension-strategies"],
+  rb21: ["The Race: Gary Anderson on the RB21", "https://www.the-race.com/formula-1/red-bull-secretive-rb21-reveal-gary-anderson-technical-analysis.md"],
+  rb21b: ["auto motor und sport: Red Bull RB21", "https://www.auto-motor-und-sport.de/formel-1/red-bull-rb21-f1-2025-technik-infos-bilder/"],
+  haas200: ["Formula1.com: Haas' 200th Grand Prix livery", "https://www.formula1.com/en/latest/article/gallery-check-out-haas-special-livery-for-their-200th-grand-prix-in-canada.4Q38Lnr7Gnkyr4tbW3qUVK"],
   haas25: ["The Race: Haas and Ferrari's 2025 suspension", "https://www.the-race.com/formula-1/ferrari-making-major-2025-f1-design-shift-haas-wont-follow/"],
   gallery25: ["Motorsport.com: all 2025 liveries", "https://au.motorsport.com/f1/news/gallery-all-10-formula-1-liveries-for-2025-season/10696885/"],
   race25: ["The Race: every 2025 car and livery", "https://www.the-race.com/formula-1/every-2025-f1-car-livery/"],
@@ -99,9 +106,9 @@ export const CARS = [
     season: 2026, id: "red-bull", team: "Red Bull", chassis: "RB22", engine: DM01, works: true, front: "push", rear: "push",
     look: "Glossy blue again after a decade of matt paint, with red, yellow and a subtle woven pattern.",
     specs: [["Gearbox", "8-speed, designed and built by Red Bull Technology"], ["Brakes", "Carbon discs with Brembo calipers"], ["Wheels", "OZ, 18-inch"], ["Fuel and oil", "Esso Synergy, Mobil 1"]],
-    notes: ["Red Bull's first season with its own engine, developed with Ford.", "Formula1.com lists no true one-off for Red Bull in 2026, only the new glossy look launched in Detroit."],
+    notes: ["Red Bull's first season with its own engine, developed with Ford.", "Formula1.com lists no true one-off for Red Bull in 2026, only the new glossy look launched in Detroit.", "Sources disagree on the front suspension: PlanetF1 and Happy Hour Racing say push-rod, Wikipedia says pull-rod. We show push-rod."],
     specials: [],
-    sources: ["wiki26", "racetech", "rbPu", "pushpull", "planet26", "f1liv"],
+    sources: ["wiki26", "racetech", "rbPu", "pushpull", "rb22", "planet26", "f1liv"],
   },
   {
     season: 2026, id: "mclaren", team: "McLaren", chassis: "MCL40", engine: M17, front: "push", rear: "push",
@@ -186,7 +193,12 @@ export const CARS = [
   },
   {
     season: 2026, id: "cadillac", team: "Cadillac F1 Team", name: "Cadillac", chassis: "MAC-26", engine: F0676, front: "pull", rear: "push",
-    look: "Asymmetric: white on one side and black on the other, fading on the nose.",
+    look: "Mostly white with black, the same on both sides. Close to the Miami special, which fans liked.",
+    when: "From the Austrian Grand Prix",
+    scheme: { base: "#f2f2f2", second: "#101010", accent: "#c9a227" },
+    earlier: [
+      { title: "Launch look", when: "Australia to Barcelona", text: "White on one side and black on the other, fading on the nose. Our 3D car can't split colours left and right, so it shows both on each side.", src: "mac26", scheme: { base: "#101010", second: "#f2f2f2", accent: "#c9a227", rules: [{ part: "pod", y: [0.38, 1], c: "second" }, { part: "body", z: [-3, -0.4], y: [0.45, 1], c: "second" }, { part: "pod", y: [0.34, 0.38], c: "accent" }] } },
+    ],
     specs: [["Gearbox", "Own casing with Ferrari internals"], ["Front suspension detail", "Pull-rod with strong anti-dive"]],
     notes: ["The team's first Formula 1 car.", "One of three teams with pull-rod front suspension."],
     specials: [
@@ -195,7 +207,7 @@ export const CARS = [
       sp("United States", 18, "The West", "White embroidery-style lines on black.", "f1liv", { base: "#0d0d0d", second: "#0d0d0d", accent: "#f2f2f2" }),
       sp("Las Vegas", 21, "See-through", "A translucent design showing the car beneath, for the staff behind the scenes.", "f1liv"),
     ],
-    sources: ["wiki26", "racetech", "autosport", "f1liv", "pit"],
+    sources: ["wiki26", "mac26", "mac26b", "racetech", "autosport", "f1liv", "pit"],
   },
 
   // ------------------------------------------------------------------ 2025
@@ -224,7 +236,7 @@ export const CARS = [
     specials: [
       sp("Japanese", 3, "White Bull", "White with glossy dark red, saying goodbye to Honda at its home race.", "suzuka25", { base: "#f5f5f3", second: "#b3122a", accent: "#b3122a" }),
     ],
-    sources: ["gallery25", "rb21", "suzuka25"],
+    sources: ["gallery25", "rb21", "rb21b", "suzuka25"],
   },
   {
     season: 2025, id: "ferrari", team: "Ferrari", chassis: "SF-25", engine: { name: "Ferrari 066/15", maker: "Ferrari" }, works: true, front: "pull", rear: "pull",
@@ -279,6 +291,7 @@ export const CARS = [
     notes: ["Kept Ferrari's older push-rod front suspension when Ferrari itself changed."],
     specials: [
       sp("Japanese", 3, "Sakura", "Cherry blossom across the usual livery.", "suzuka25", { base: "#f7f1f3", second: "#1a1a1a", accent: "#f49ac1" }),
+      sp("Canadian", 10, "200th Grand Prix", "Grey, black and red, like the team's first car in 2016.", "haas200", { base: "#a3a7ad", second: "#161616", accent: "#e6002b" }),
       sp("United States", 19, "Home race", "Our sources don't describe the colours.", "hebdo25"),
     ],
     sources: ["haas25", "gallery25", "suzuka25", "hebdo25"],

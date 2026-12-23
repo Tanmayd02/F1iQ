@@ -1,6 +1,6 @@
 // A rotating 3D car in a team's colours (drag to spin it).
 import * as THREE from "../vendor/three.min.js";
-import { buildCar } from "./scene3d/car.js";
+import { buildCar, disposeCar } from "./scene3d/car.js";
 import { cleanup } from "./lifecycle.js";
 
 export function mountCar(container, scheme) {
@@ -30,10 +30,11 @@ export function mountCar(container, scheme) {
   scene.add(car);
   /** Repaint the car: swap in one with the new colours, keeping its angle. */
   const setScheme = (next) => {
-    scene.remove(car);
-    car.traverse((part) => part.geometry?.dispose());
+    const old = car;
     car = buildCar(next, "#ff3b3b");
     scene.add(car);
+    scene.remove(old);
+    disposeCar(old);
   };
 
   let angle = 0.6; let dragging = false; let lastX = 0; let velocity = 0.25;
@@ -59,6 +60,6 @@ export function mountCar(container, scheme) {
   frame = requestAnimationFrame(tick);
   const observer = new ResizeObserver(resize);
   observer.observe(container);
-  cleanup.push(() => { cancelAnimationFrame(frame); observer.disconnect(); renderer.dispose(); });
+  cleanup.push(() => { cancelAnimationFrame(frame); observer.disconnect(); disposeCar(car); renderer.dispose(); });
   return { setScheme };
 }

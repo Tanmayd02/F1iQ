@@ -8,9 +8,9 @@ import { sideView, topView, frontView, sheet } from "../cars/blueprint.js";
 
 const SUSPENSION = { push: "Push-rod", pull: "Pull-rod" };
 const suspension = (kind) => SUSPENSION[kind] || "Not confirmed";
-const standardScheme = (car) => livery(car.team);
-/** The team's paint layout in a special edition's colours. */
-const schemeFor = (car, special) => (special?.scheme ? { ...standardScheme(car), extra: undefined, ...special.scheme } : standardScheme(car));
+const standardScheme = (car) => car.scheme || livery(car.team);
+/** The team's paint layout in another livery's colours. */
+const schemeFor = (car, special) => (special?.scheme ? { ...standardScheme(car), extra: undefined, rules: livery(car.team).rules, ...special.scheme } : standardScheme(car));
 const swatch = (s) => `<span class="cg-swatch" aria-hidden="true"><i style="background:${s.base}"></i><i style="background:${s.second}"></i><i style="background:${s.accent}"></i></span>`;
 const sourceLinks = (ids) => ids.map((id) => `<a href="${SOURCES[id][1]}" target="_blank" rel="noopener">${esc(SOURCES[id][0])}</a>`).join(" · ");
 const seasonToggle = (season, id = "", withAll = false) => `<div class="toggle">${[...carSeasons, ...(withAll ? ["all"] : [])].map((s) => `<a href="#/cars/${s}${id && findCar(s, id) ? `/${id}` : ""}" class="${s === season ? "active" : ""}">${s === "all" ? "Both" : s}</a>`).join("")}</div>`;
@@ -147,6 +147,8 @@ function renderCar(app, car, data, isCurrent) {
   const peers = carsOf(car.season); const at = peers.indexOf(car);
   const prev = peers[(at - 1 + peers.length) % peers.length]; const next = peers[(at + 1) % peers.length];
   const s0 = standardScheme(car);
+  const others = [...(car.earlier || []), ...car.specials]; // every livery card after the standard one
+  const worn = (x) => x.when || (x.round ? `${x.gp} Grand Prix` : x.gp);
   const sameMaker = peers.filter((c) => c !== car && c.engine.maker === car.engine.maker);
   const ruleRows = [
     ["Engine type", `1.6-litre V6 turbo hybrid`], ["Longest wheelbase", `${rules.wheelbase.toLocaleString("en-GB")} mm`], ["Width", `${rules.width.toLocaleString("en-GB")} mm`],
@@ -171,8 +173,8 @@ function renderCar(app, car, data, isCurrent) {
     <div class="panel" style="margin-top:16px"><h2>Liveries</h2>
       <p class="muted" style="margin:0 0 12px">Pick one to repaint the 3D car and the blueprint.</p>
       <div class="livery-grid" id="liveries">
-        <button class="livery-card active" data-k="-1" aria-pressed="true">${swatch(s0)}<b>Standard</b><span class="muted">Most of the season</span><span>${esc(car.look)}</span>${tag("estimated", "Colours estimated")}</button>
-        ${car.specials.map((x, i) => `<button class="livery-card" data-k="${i}" aria-pressed="false" ${x.scheme ? "" : "disabled"}>${x.scheme ? swatch(schemeFor(car, x)) : '<span class="cg-swatch unknown" aria-hidden="true"></span>'}<b>${esc(x.title)}</b><span class="muted">${x.round ? `${esc(x.gp)} Grand Prix` : esc(x.gp)}</span><span>${esc(x.text)}</span>${x.scheme ? tag("estimated", "Colours estimated") : tag("unknown", "Colours not confirmed")}</button>`).join("")}
+        <button class="livery-card active" data-k="-1" aria-pressed="true">${swatch(s0)}<b>Standard</b><span class="muted">${esc(car.when || "Most of the season")}</span><span>${esc(car.look)}</span>${tag("estimated", "Colours estimated")}</button>
+        ${others.map((x, i) => `<button class="livery-card" data-k="${i}" aria-pressed="false" ${x.scheme ? "" : "disabled"}>${x.scheme ? swatch(schemeFor(car, x)) : '<span class="cg-swatch unknown" aria-hidden="true"></span>'}<b>${esc(x.title)}</b><span class="muted">${esc(worn(x))}</span><span>${esc(x.text)}</span>${x.scheme ? tag("estimated", "Colours estimated") : tag("unknown", "Colours not confirmed")}</button>`).join("")}
       </div>
       <div class="controls" style="margin:12px 0 0" id="livery-link" hidden></div>
       ${car.specials.length ? "" : '<p class="note">We found no special edition for this car.</p>'}
@@ -198,7 +200,7 @@ function renderCar(app, car, data, isCurrent) {
 
     <div class="panel" style="margin-top:16px"><h2>Rules for every ${car.season} car</h2>${table(ruleRows.map(([label, value]) => ({ label, value, status: "published" })))}</div>
     <div class="panel" style="margin-top:16px"><h2>What the labels mean</h2>${legend()}</div>
-    <p class="note">Sources: ${sourceLinks([...new Set([...car.sources, ...car.specials.map((x) => x.src), ...rules.sources])])}</p>
+    <p class="note">Sources: ${sourceLinks([...new Set([...car.sources, ...others.map((x) => x.src), ...rules.sources])])}</p>
     <div class="controls" style="justify-content:space-between;margin-top:16px"><a class="btn" href="#/cars/${prev.season}/${prev.id}">← ${esc(carName(prev))}</a><a class="btn" href="#/cars/${next.season}/${next.id}">${esc(carName(next))} →</a></div>`;
 
   const $ = (q) => app.querySelector(q);
@@ -226,7 +228,7 @@ function renderCar(app, car, data, isCurrent) {
     box.querySelectorAll("button").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", String(x === b)); });
     fn(b.dataset.k);
   });
-  choose($("#liveries"), (k) => { special = car.specials[Number(k)] || null; paint(); });
+  choose($("#liveries"), (k) => { special = others[Number(k)] || null; paint(); });
   choose($("#bp-layer"), (k) => { inside = k === "in"; draw(); });
   choose($("#bp-wing"), (k) => { open = k === "open"; draw(); });
   $("#bp-save").addEventListener("click", () => {
