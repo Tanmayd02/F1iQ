@@ -17,13 +17,13 @@ export function mountCar(container, scheme) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-  camera.position.set(7.5, 3.4, 7.5);
-  camera.lookAt(0, 0.4, 0);
+  camera.position.set(6.3, 2.9, 6.3);
+  camera.lookAt(0, 0.35, 0);
   scene.add(new THREE.HemisphereLight("#ffffff", "#444455", 1.6));
   const key = new THREE.DirectionalLight("#ffffff", 2.4);
   key.position.set(5, 8, 4);
   scene.add(key);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshStandardMaterial({ color: "#26262f", roughness: 0.6 }));
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(3.5, 48), new THREE.MeshStandardMaterial({ color: "#1b2a55", roughness: 0.6 }));
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
   let car = buildCar(scheme, "#ff3b3b", { lod: "show" });

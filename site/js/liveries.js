@@ -96,3 +96,14 @@ export function livery(teamName, fallbackColor = "#888888") {
   if (match) return match[1];
   return { base: fallbackColor, second: "#151515", accent: "#ffffff" };
 }
+
+/** A team colour that stands out on the dark page (some liveries are navy or black). */
+export function chartColor(scheme) {
+  const lum = (hex) => {
+    const h = String(hex || "").replace("#", "");
+    if (h.length < 6) return 0;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return [scheme.base, scheme.second, scheme.accent].find((c) => lum(c) > 0.22 && lum(c) < 0.92) || "#8ec5ff";
+}

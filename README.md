@@ -151,18 +151,26 @@ Then open http://localhost:8000. Pages:
   career stats, records and fun facts worked out from the results, a Wikipedia bio and
   photo, and (for teams) a 3D car in the team's colours. Each driver also has a
   season page with qualifying, race positions and points against their teammate.
-- **Cars & rules**: one blueprint for each of the 15 sets of rules since 1950. The car is drawn to scale from
-  the side, above and the front, the rules are numbered on its parts, and the cars built to them are listed
-  below. Rules are in `site/js/blueprint/eras.js`, outlines in `shapes.js`, and the car list in `carlist.js`
-  (rebuild it with `python -m site_builder.car_list`). The next two pages sit beside it as tabs.
-- **Rules**: the 2025 and 2026 regulations in plain words, what changed between them, what
-  2027 brings, a points calculator and a flag guide. Every rule links to its FIA article.
-  The text and sources are in `site/js/regs/regdata.js`; update it when the FIA publishes a new issue.
-- **Cars**: every 2025 and 2026 car with its engine, suspension, special liveries (pick one to
-  repaint the 3D car). Real race photos load from Wikimedia Commons, with
-  credits (`site/js/cars/photos.js`). Search by team, driver, engine, livery or
-  race, and every fact is labelled as published, estimated or not confirmed. The facts and their sources are in
-  `site/js/cars/cardata.js`.
+- **Garage**: the cars themselves. It opens on four sections, with a menu for the rest.
+  - **Cars**: all 21 cars of 2025 and 2026. Each has a technical sheet (every value says whether it is official,
+    reported, set by the rules or not disclosed), a power unit diagram, blueprint, liveries, upgrades, results and photos.
+  - **Liveries**: every special and test livery we could source, a side-by-side comparison, and what each team wore at each race.
+  - **Blueprints**: four views with parts to tap, a map of the season's upgrades, and a 3D car that pulls apart.
+    The outline is our own illustration, not team CAD.
+  - **Evolution**: every upgrade the teams declared to the FIA, by race, part and reason.
+  - **Compare**, **Engines** and **Since 1950**: any two cars side by side, who powered whom, and about 750 historic cars.
+  - **Rule eras**: one blueprint for each of the 15 sets of rules since 1950 (`site/js/blueprint/`; rebuild the car
+    list with `python -m site_builder.car_list`).
+  - **Rulebook**: the 2025 and 2026 regulations in plain words, each linked to its FIA article
+    (`site/js/regs/regdata.js`; update it when the FIA publishes a new issue).
+
+  Code is in `site/js/garage/` and `site/js/views/garage/`, styles in `site/css/garage.css`. Car facts and their sources are in
+  `site/js/cars/cardata.js` and `site/js/garage/specs.js`. The files in `site/garage/` are generated:
+
+  ```powershell
+  python -m site_builder.car_updates cache/fia --fetch   # FIA car presentation documents -> updates-YYYY.json
+  python -m site_builder.car_photos                      # freely licensed Commons photos -> photos.json
+  ```
 - **Compare**: two or more drivers' fastest qualifying laps raced on the track map, with
   video recording, plus a whole-season **head-to-head** (qualifying gap, race pace, tyre wear).
 - **History**: every season since 1950 with podiums, poles and final standings.

@@ -32,10 +32,11 @@ const mirror = (pts) => [...pts, ...pts.slice().reverse().map(([x, y]) => [x, -y
 /** Mirror a half-shape across the car's centre line, for the front view. */
 const both = (pts) => [...pts, ...pts.slice().reverse().filter(([x]) => x !== 0).map(([x, y]) => [-x, y])];
 
-export const shapeOf = (id) => SHAPES[id];
+/** A drawing by its era id. A shape of its own (see garage/carshape.js) also works anywhere an id does. */
+export const shapeOf = (id) => (typeof id === "object" ? id : SHAPES[id]);
 /** How far the drawing reaches: front and back in the side view, and the highest point. */
 export function extent(id) {
-  const s = SHAPES[id]; const xs = []; const ys = [];
+  const s = shapeOf(id); const xs = []; const ys = [];
   const walk = (v) => { if (Array.isArray(v) && typeof v[0] === "number" && v.length === 2) { xs.push(v[0]); ys.push(v[1]); } else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
   for (const k of ["upper", "lower", "frontWing", "rearWing", "airbox", "exhaust", "pod", "haloBar", "rollbar"]) walk(s.side[k]);
   xs.push(-s.tyreF[0] / 2, s.wheelbase + s.tyreR[0] / 2);
@@ -79,7 +80,7 @@ const hatch = (x1, x2, y1, y2, n) => Array.from({ length: n }, (_, i) => { const
 
 /** The car from the left. `ghost` gives only its outline, to lay over another car. */
 export function sideArt(id, { ghost = false } = {}) {
-  const s = SHAPES[id]; const v = s.side; const R = s.wheelbase; const [base, second, accent] = s.paint;
+  const s = shapeOf(id); const v = s.side; const R = s.wheelbase; const [base, second, accent] = s.paint;
   const outline = `${curve(v.upper)}${curve(v.lower, false, "L")}Z`;
   if (ghost) {
     return `<g class="ghost">${path(outline)}${v.pod ? path(curve(v.pod, true)) : ""}${circle(0, s.tyreF[0] / 2, s.tyreF[0] / 2)}${circle(R, s.tyreR[0] / 2, s.tyreR[0] / 2)}
@@ -128,7 +129,7 @@ export function sideArt(id, { ghost = false } = {}) {
 // ------------------------------------------------------------------ from above
 
 export function topArt(id) {
-  const s = SHAPES[id]; const v = s.top; const R = s.wheelbase; const half = s.width / 2; const [base, second, accent] = s.paint;
+  const s = shapeOf(id); const v = s.top; const R = s.wheelbase; const half = s.width / 2; const [base, second, accent] = s.paint;
   const tyre = (x, [dia, w], k) => {
     const y = k * (half - w / 2);
     const lines = s.grooves ? [-1.5, -0.5, 0.5, 1.5].map((g) => seg([[x - dia / 2 + 10, y + (g * w) / 5], [x + dia / 2 - 10, y + (g * w) / 5]], { class: "bs" })) : [seg([[x - dia / 2 + 40, y + w * 0.38], [x + dia / 2 - 40, y + w * 0.38]], { class: "bs" }), seg([[x - dia / 2 + 40, y - w * 0.38], [x + dia / 2 - 40, y - w * 0.38]], { class: "bs" })];
@@ -161,7 +162,7 @@ export function topArt(id) {
 // ------------------------------------------------------------------ head on
 
 export function frontArt(id) {
-  const s = SHAPES[id]; const v = s.front; const half = s.width / 2; const [base, second, accent] = s.paint;
+  const s = shapeOf(id); const v = s.front; const half = s.width / 2; const [base, second, accent] = s.paint;
   const tyre = ([dia, w], k, cls) => [box(k > 0 ? half - w : -half, k > 0 ? half : -half + w, 0, dia, { class: cls }, Math.min(70, w / 2.6)),
     cls === "bt" && s.grooves ? [1, 2, 3, 4].map((i) => seg([[k * (half - (w * i) / 5), 30], [k * (half - (w * i) / 5), dia - 30]], { class: "bs" })) : ""];
   const inner = half - s.tyreF[1];
