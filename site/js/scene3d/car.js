@@ -192,7 +192,17 @@ const luminance = (hex) => {
 
 const geometryCache = new Map();
 
-/** Build the car. options: { number, compoundColor, lod: "high" | "low" } */
+/** Whether a pattern paints this spot. u runs along the car, v up it, both in metres. */
+function inPattern({ type, size = 0.2, fill = 0.5 }, u, v) {
+  const cell = (n) => ((n % 1) + 1) % 1;
+  if (type === "stripes") return cell((u + v) / size) < fill;
+  if (type === "grid") return cell(u / size) < fill || cell(v / size) < fill;
+  if (type === "dots") return Math.hypot(cell(u / size) - 0.5, cell(v / size) - 0.5) < fill / 2;
+  if (type === "blobs") return Math.sin((u * 6.3) / size + 1.7 * Math.sin((v * 5) / size)) + Math.sin((v * 7.1) / size + 2.1 * Math.sin((u * 3.7) / size)) > 2 - 4 * fill;
+  return true;
+}
+
+/** Build the car. options: { number, compoundColor, lod: "high" | "low" | "show" }; "show" has sharper paint edges for close-ups. */
 export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const m = sharedMaterials();
   const base = new THREE.Color(scheme.base);
@@ -200,7 +210,8 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const accent = new THREE.Color(scheme.accent);
   const car = new THREE.Group();
   const low = options.lod === "low";
-  const seg = low ? 12 : 22;
+  const show = options.lod === "show";
+  const seg = low ? 12 : show ? 88 : 22;
 
   // Two-tone paint: the team colour on top, the second colour low down and at the back.
   const defaultBody = (x, y, z) => {
@@ -210,17 +221,23 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const defaultPod = (x, y, z) => (y > 0.42 && z > -0.2 ? base : y < 0.22 ? second : (z < -0.6 ? second : base));
   // A team's paint pattern: rules of where each colour goes, first match wins.
   const named = { base, second, accent, extra: new THREE.Color(scheme.extra || scheme.accent) };
-  const byRules = (part, fallback) => (x, y, z) => {
+  const colour = (c) => named[c] || (named[c] = new THREE.Color(c));
+  const byRules = (part, fallback, at = 0) => (x, y, z) => {
     for (const r of scheme.rules || []) {
       if (r.part && r.part !== part) continue;
-      if (r.z && (z < r.z[0] || z > r.z[1])) continue;
+      const along = z + (r.slant || 0) * (y - 0.4); // slant leans the edge
+      if (r.z && (along < r.z[0] || along > r.z[1])) continue;
       if (r.y && (y < r.y[0] || y > r.y[1])) continue;
-      return named[r.c];
+      if (r.x && (Math.abs(x) < r.x[0] || Math.abs(x) > r.x[1])) continue;
+      if (r.side && (x + at) * r.side <= 0) continue;
+      if (r.pattern && !inPattern(r.pattern, z, y + Math.abs(x))) continue;
+      return colour(r.c);
     }
     return scheme.rules ? base : fallback(x, y, z);
   };
   const bodyPaint = byRules("body", defaultBody);
-  const podPaint = byRules("pod", defaultPod);
+  // Single-colour parts, unless the scheme names a colour for them.
+  const partPaint = (name, fallback) => (scheme.parts?.[name] ? colour(scheme.parts[name]) : fallback);
 
   const paintParts = [];
   const carbonParts = [];
@@ -241,7 +258,7 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
     { z: -1.6, w: 0.17, yb: 0.16, yt: 0.58, n: 2.4 },
     { z: -2.05, w: 0.1, yb: 0.22, yt: 0.42, n: 2.2 },
     { z: -2.28, w: 0.06, yb: 0.27, yt: 0.36, n: 2 },
-  ], bodyPaint, seg));
+  ], bodyPaint, seg, show ? 20 : 4));
 
   // Sidepods with the undercut, both sides.
   for (const side of [-1, 1]) {
@@ -252,12 +269,12 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
       { z: -0.6, x: side * 0.52, w: 0.22, yb: 0.17, yt: 0.47, n: 3 },
       { z: -1.2, x: side * 0.4, w: 0.14, yb: 0.14, yt: 0.36, n: 2.6 },
       { z: -1.55, x: side * 0.3, w: 0.07, yb: 0.14, yt: 0.26, n: 2.2 },
-    ], podPaint, low ? 10 : 24, low ? 4 : 10));
+    ], byRules("pod", defaultPod, side * 0.6), low ? 10 : show ? 80 : 24, low ? 4 : show ? 30 : 10));
     // Radiator inlet
     darkParts.push(boxG(0.36, 0.18, 0.04, side * 0.6, 0.43, 0.77));
     // Mirrors on stalks
     if (!low) {
-      paintParts.push(colorize(boxG(0.16, 0.07, 0.05, side * 0.6, 0.78, 0.82), base));
+      paintParts.push(colorize(boxG(0.16, 0.07, 0.05, side * 0.6, 0.78, 0.82), partPaint("mirrors", base)));
       carbonParts.push(rod(new THREE.Vector3(side * 0.36, 0.62, 0.85), new THREE.Vector3(side * 0.55, 0.76, 0.82), 0.012));
     }
   }
@@ -305,7 +322,7 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const finG = new THREE.ExtrudeGeometry(fin, { depth: 0.015, bevelEnabled: false });
   finG.rotateY(Math.PI / 2);
   finG.translate(-0.0075, 0.7, -0.45);
-  paintParts.push(colorize(finG, accent));
+  paintParts.push(colorize(finG, partPaint("fin", accent)));
 
   // T-camera on top of the airbox
   darkParts.push(boxG(0.09, 0.05, 0.16, 0, 1.02, -0.2));
@@ -327,11 +344,11 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   const helmet = new THREE.SphereGeometry(0.15, low ? 10 : 18, low ? 8 : 14);
   helmet.scale(0.95, 1, 1.1);
   helmet.translate(0, 0.83, 0.32);
-  paintParts.push(colorize(helmet, luminance(scheme.base) > 0.6 ? second : base));
+  paintParts.push(colorize(helmet, partPaint("helmet", luminance(scheme.base) > 0.6 ? second : base)));
   darkParts.push(new THREE.TorusGeometry(0.135, 0.03, 6, 18, Math.PI * 0.9).rotateY(Math.PI / 2).rotateX(-Math.PI / 2).rotateZ(Math.PI / 2).translate(0, 0.85, 0.35));
 
   // Front wing: three elements with sweep and endplates
-  const fwPaint = [second, accent, base];
+  const fwPaint = [partPaint("frontWing", second), partPaint("frontFlap", accent), partPaint("frontTop", base)];
   [[0.06, 0.32, 2.88], [0.13, 0.22, 2.7], [0.2, 0.16, 2.58]].forEach(([y, chord, z], i) => {
     const g = plate(1.86 - i * 0.18, chord, 0.025, { camber: 0.02 + i * 0.01, sweep: -0.14, twist: -0.12 });
     g.translate(0, y, z);
@@ -346,10 +363,10 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
   // Rear wing: mainplane, flap (DRS), endplates, beam wing, swan neck
   const main = plate(1.0, 0.34, 0.03, { camber: 0.05, twist: 0.1 });
   main.translate(0, 0.86, -2.3);
-  paintParts.push(colorize(main, second));
+  paintParts.push(colorize(main, partPaint("rearWing", second)));
   const flap = plate(1.0, 0.2, 0.025, { camber: 0.03, twist: 0.35 });
   flap.translate(0, 0.98, -2.18);
-  paintParts.push(colorize(flap, base));
+  paintParts.push(colorize(flap, partPaint("rearFlap", base)));
   const beam = plate(0.8, 0.18, 0.02, { camber: 0.02 });
   beam.translate(0, 0.42, -2.25);
   carbonParts.push(beam);
@@ -361,7 +378,7 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
     const epG = new THREE.ExtrudeGeometry(ep, { depth: 0.016, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 1, curveSegments: low ? 4 : 10 });
     epG.rotateY(-Math.PI / 2);
     epG.translate(side * 0.51 + 0.01, 0.4, -2.62);
-    paintParts.push(colorize(epG, luminance(scheme.base) > 0.75 ? second : base));
+    paintParts.push(colorize(epG, partPaint("endplates", luminance(scheme.base) > 0.75 ? second : base)));
   }
   carbonParts.push(boxG(0.03, 0.42, 0.06, -0.06, 0.66, -2.2));
   carbonParts.push(boxG(0.03, 0.42, 0.06, 0.06, 0.66, -2.2));
@@ -400,6 +417,7 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
     return g;
   };
   const bandMat = new THREE.MeshStandardMaterial({ color: compoundColor, roughness: 0.6 });
+  const rimMat = scheme.parts?.rim ? new THREE.MeshStandardMaterial({ color: colour(scheme.parts.rim), roughness: 0.35, metalness: 0.6 }) : m.rim;
   const wallMat = low ? null : sidewallMaterial(compoundColor);
   const wheelDefs = [[-0.86, 1.78, 0.3], [0.86, 1.78, 0.3], [-0.84, -1.6, 0.4], [0.84, -1.6, 0.4]];
   for (const [x, z, w] of wheelDefs) {
@@ -407,13 +425,13 @@ export function buildCar(scheme, compoundColor = "#e8e8e8", options = {}) {
     wheel.add(new THREE.Mesh(tyreGeom(w), m.tyre));
     const side = Math.sign(x);
     // Rim with spokes, and a wheel cover on the outside
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, w * 0.9, low ? 12 : 24, 1, true).rotateZ(Math.PI / 2), m.rim);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, w * 0.9, low ? 12 : 24, 1, true).rotateZ(Math.PI / 2), rimMat);
     wheel.add(rim);
-    const cover = new THREE.Mesh(new THREE.CircleGeometry(0.225, low ? 12 : 24).rotateY(side * Math.PI / 2).translate(side * (w / 2 - 0.02), 0, 0), m.dark);
+    const cover = new THREE.Mesh(new THREE.CircleGeometry(0.225, low ? 12 : 24).rotateY(side * Math.PI / 2).translate(side * (w / 2 - 0.02), 0, 0), scheme.parts?.rim ? rimMat : m.dark);
     wheel.add(cover);
     if (!low) {
       for (let k = 0; k < 6; k += 1) {
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.42, 0.035), m.metal);
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.42, 0.035), scheme.parts?.rim ? rimMat : m.metal);
         spoke.rotation.x = (k / 6) * Math.PI;
         spoke.position.x = side * (w / 2 - 0.04);
         wheel.add(spoke);
