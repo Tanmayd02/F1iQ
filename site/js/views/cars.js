@@ -1,11 +1,12 @@
-// Car garage: engine, special liveries and a blueprint for every car of a season.
+// Car garage: engine and special liveries for every car of a season.
 import { load, esc, num } from "../data.js";
 import { livery } from "../liveries.js";
 import { cleanup } from "../lifecycle.js";
 import { RULES, SOURCES, carSeasons, carsOf, findCar, carName } from "../cars/cardata.js";
 import { STATUS, NO_FILTERS, facts, filterCars, isFiltered, matchingLiveries, missingFacts } from "../cars/catalog.js";
 import { photoFor, photoUrl } from "../cars/photos.js";
-import { sideView, topView, frontView, sheet } from "../cars/blueprint.js";
+import { eraOf } from "../blueprint/eras.js";
+import { sectionTabs } from "./blueprint.js";
 
 const SUSPENSION = { push: "Push-rod", pull: "Pull-rod" };
 const suspension = (kind) => SUSPENSION[kind] || "Not confirmed";
@@ -63,9 +64,10 @@ function renderIndex(app, years, data) {
     ["Combustion power, about", (r) => `${r.iceKw} kW`, "estimated"], ["Electric power", (r) => `${r.ersKw} kW`], ["Moving wings", (r) => (r === next ? "Front and rear" : "Rear only (DRS)")],
   ];
   app.innerHTML = `
+    ${sectionTabs("cars", years[0])}
     <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content hero-row"><div><div class="eyebrow">Formula 1 · cars</div><h1>${both ? "All" : years[0]} cars</h1>
-      <p class="sub" style="margin:0">Engines, special liveries and a blueprint for all ${cars.length} cars. ${specials} special editions listed.</p></div>
+      <p class="sub" style="margin:0">Engines and special liveries for all ${cars.length} cars. ${specials} special editions listed.</p></div>
       <div class="controls">${seasonToggle(both ? "all" : years[0], "", true)}</div></div>
     </div>
     <div class="panel car-filters" id="car-filters" style="margin-top:16px" role="search">
@@ -163,6 +165,7 @@ function renderCar(app, car, data, isCurrent) {
   ];
   const table = (rows) => `<div class="table-wrap"><table class="spec">${rows.map(({ label, value, status }) => `<tr><th scope="row">${esc(label)}</th><td>${value ? `${esc(value)} ` : ""}${tag(status)}</td></tr>`).join("")}</table></div>`;
   app.innerHTML = `
+    ${sectionTabs("cars", car.season)}
     <section class="hero profile-hero" id="hero" style="--c1:${s0.base};--c2:${s0.second};--stripe:linear-gradient(90deg,${s0.base},${s0.second},${s0.accent})">
       <div class="hero-content team-head">
         <div>
@@ -178,7 +181,7 @@ function renderCar(app, car, data, isCurrent) {
     ${standing ? `<div class="grid cols-4 stats-2" style="margin-top:12px">${[["Championship", `P${standing.standing_position}`], ["Points", num(standing.total_points)], ["Wins", standing.wins], ["Podiums", standing.podiums]].map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}</div>` : ""}
 
     <div class="panel" style="margin-top:16px"><h2>Liveries</h2>
-      <p class="muted" style="margin:0 0 12px">Pick one to see the real car and repaint the 3D car and the blueprint.</p>
+      <p class="muted" style="margin:0 0 12px">Pick one to see the real car and repaint the 3D car.</p>
       <figure class="livery-photo" id="livery-photo"></figure>
       <div class="livery-grid" id="liveries">
         <button class="livery-card active" data-k="-1" aria-pressed="true">${thumb(null)}${swatch(s0)}<b>Standard</b><span class="muted">${esc(car.when || "Most of the season")}</span><span>${esc(car.look)}</span>${tag("estimated", "Colours estimated")}</button>
@@ -196,29 +199,14 @@ function renderCar(app, car, data, isCurrent) {
       <div class="panel"><h2>This car</h2>${table(facts(car))}<ul class="facts" style="margin-top:12px">${car.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>
     </div>
 
-    <div class="panel" style="margin-top:16px"><h2>Blueprint</h2>
-      <p class="muted" style="margin:0 0 12px">${tag("estimated", "Illustration")} Not a team drawing.</p>
-      <div class="controls">
-        <div class="toggle" id="bp-layer"><button data-k="out" class="active">Measurements</button><button data-k="in">Inside</button></div>
-        <div class="toggle" id="bp-wing"><button data-k="shut" class="active">${car.season >= 2026 ? "Corner wings" : "DRS closed"}</button><button data-k="open">${car.season >= 2026 ? "Straight wings" : "DRS open"}</button></div>
-        <button class="btn" id="bp-save">Download blueprint</button>
-      </div>
-      <div class="bp-scroll table-wrap"><div class="bp"><div id="bp-side"></div><div class="bp-row"><div id="bp-top"></div><div id="bp-front"></div></div></div></div>
-      <p class="note">Measurements are rule limits or published figures. The outline is a generic car inside those limits, because teams keep their real drawings secret. The parts inside are placed roughly. Suspension type is this car's own.</p></div>
-
-    <div class="panel" style="margin-top:16px"><h2>Rules for every ${car.season} car</h2>${table(ruleRows.map(([label, value]) => ({ label, value, status: "published" })))}</div>
+    <div class="panel" style="margin-top:16px"><h2>Rules for every ${car.season} car</h2>${table(ruleRows.map(([label, value]) => ({ label, value, status: "published" })))}
+      <p style="margin:12px 0 0"><a class="btn" href="#/blueprint/${eraOf(car.season).id}">See these rules on the blueprint</a></p></div>
     <div class="panel" style="margin-top:16px"><h2>What the labels mean</h2>${legend()}</div>
     <p class="note">Sources: ${sourceLinks([...new Set([...car.sources, ...others.map((x) => x.src), ...rules.sources])])}</p>
     <div class="controls" style="justify-content:space-between;margin-top:16px"><a class="btn" href="#/cars/${prev.season}/${prev.id}">← ${esc(carName(prev))}</a><a class="btn" href="#/cars/${next.season}/${next.id}">${esc(carName(next))} →</a></div>`;
 
   const $ = (q) => app.querySelector(q);
-  let special = null; let inside = false; let open = false; let viewer = null;
-  const options = () => ({ scheme: schemeFor(car, special), inside, open });
-  const draw = () => {
-    $("#bp-side").innerHTML = sideView(car, options());
-    $("#bp-top").innerHTML = topView(car, options());
-    $("#bp-front").innerHTML = frontView(car, options());
-  };
+  let special = null; let viewer = null;
   const paint = () => {
     const s = schemeFor(car, special);
     const hero = $("#hero");
@@ -236,7 +224,6 @@ function renderCar(app, car, data, isCurrent) {
     link.hidden = !special?.round;
     link.innerHTML = special?.round ? `<a class="btn" href="#/race/${car.season}/${special.round}">See the ${esc(special.gp)} race →</a>` : "";
     viewer?.setScheme(s);
-    draw();
   };
   const choose = (box, fn) => box.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
@@ -244,15 +231,6 @@ function renderCar(app, car, data, isCurrent) {
     fn(b.dataset.k);
   });
   choose($("#liveries"), (k) => { special = others[Number(k)] || null; paint(); });
-  choose($("#bp-layer"), (k) => { inside = k === "in"; draw(); });
-  choose($("#bp-wing"), (k) => { open = k === "open"; draw(); });
-  $("#bp-save").addEventListener("click", () => {
-    const name = `${carName(car)} ${car.chassis}`;
-    const url = URL.createObjectURL(new Blob([sheet(car, options(), `${name} · ${car.season}`)], { type: "image/svg+xml" }));
-    const a = document.createElement("a"); a.href = url; a.download = `${name.replace(/\s+/g, "-").toLowerCase()}-blueprint.svg`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  });
   dropBrokenPhotos($("#liveries"));
   paint();
   // The 3D engine is big, so it only loads once this page is already showing.

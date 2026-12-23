@@ -11,6 +11,8 @@ import { renderWhatIf } from "./views/whatif.js";
 import { renderGames } from "./views/games.js";
 import { renderCars } from "./views/cars.js";
 import { renderRegs } from "./views/regs.js";
+import { renderBlueprint } from "./views/blueprint.js";
+import { eraOf, findEra } from "./blueprint/eras.js";
 import { runCleanup } from "./lifecycle.js";
 
 const app = document.getElementById("app");
@@ -34,8 +36,7 @@ function renderNav(season, view) {
     ["race", `#/race/${season}/${latestRound(season)}`, "Races"],
     ["drivers", `#/drivers/${season}`, "Drivers"],
     ["teams", `#/teams/${season}`, "Teams"],
-    ["cars", `#/cars/${season}`, "Cars"],
-    ["rules", `#/rules/${season}`, "Rules"],
+    ["blueprint", "#/blueprint", "Cars & rules"],
     ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare"],
     ["history", "#/history", "History"],
     ["games", "#/games", "Games"],
@@ -68,10 +69,10 @@ async function route() {
   runCleanup();
   hideTooltip();
   const { view, args } = parseRoute();
-  const asked = Number(args[0]);
+  const asked = view === "blueprint" && findEra(args[0])?.to || Number(args[0]);
   const season = index.seasons.some((s) => s.season === asked) ? asked : latestSeason();
   seasonSelect.value = String(season);
-  const navView = { driver: "drivers", team: "teams", h2h: "compare", whatif: "season" }[view] || view;
+  const navView = { driver: "drivers", team: "teams", h2h: "compare", whatif: "season", cars: "blueprint", rules: "blueprint" }[view] || view;
   renderNav(season, navView);
   app.innerHTML = '<div class="loading">Loading…</div>';
   try {
@@ -92,6 +93,8 @@ async function route() {
       await renderTeam(app, { id: args[0], isCurrent });
     } else if (view === "cars") {
       await renderCars(app, { season, all: args[0] === "all", id: args[1], isCurrent });
+    } else if (view === "blueprint") {
+      await renderBlueprint(app, { id: args[0], latest: latestSeason(), isCurrent });
     } else if (view === "rules") {
       renderRegs(app, { season, view: args[0], topic: args[1] });
     } else if (view === "whatif") {
@@ -129,7 +132,7 @@ async function start() {
   seasonSelect.addEventListener("change", () => {
     const { view } = parseRoute();
     const season = seasonSelect.value;
-    location.hash = ["drivers", "teams", "cars", "rules", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
+    location.hash = view === "blueprint" ? `#/blueprint/${eraOf(Number(season)).id}` : ["drivers", "teams", "cars", "rules", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
   });
   document.getElementById("generated").textContent = `Updated ${new Date(index.generated_at).toLocaleString()}`;
   window.addEventListener("hashchange", route);

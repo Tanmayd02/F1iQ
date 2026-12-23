@@ -1,6 +1,7 @@
 // The rules of Formula 1 in plain words, each linked to the official text.
 import { esc } from "../data.js";
 import { DOCS, FLAGS, NEXT, RACE_POINTS, RULES, SPRINT_POINTS, TOPICS, CHECKED, regSeasons } from "../regs/regdata.js";
+import { sectionTabs } from "./blueprint.js";
 import { findRules, hasRule, isChanged, ruleIn, sourceOf, racePoints, sprintPoints } from "../regs/rules.js";
 
 const out = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
@@ -17,7 +18,7 @@ export function renderRegs(app, { season, view, topic }) {
 function hero(title, sub, active, topic = "") {
   const tail = topic ? `/${topic}` : "";
   const tabs = [...regSeasons.map((s) => [String(s), `#/rules/${s}${tail}`, String(s)]), ["changes", "#/rules/changes", "What changed"]];
-  return `<div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
+  return `${sectionTabs("rules", active === "2025" ? 2025 : 2026)}<div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
       <div class="hero-content hero-row"><div><div class="eyebrow">Formula 1 · regulations</div><h1>${title}</h1>
       <p class="sub" style="margin:0">${sub}</p></div>
       <div class="controls"><div class="toggle">${tabs.map(([key, href, label]) => `<a href="${href}" class="${key === active ? "active" : ""}">${label}</a>`).join("")}</div></div></div>
