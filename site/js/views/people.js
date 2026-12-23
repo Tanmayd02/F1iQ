@@ -4,6 +4,7 @@ import { lineChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
 import { wikiProfile, wikiThumbs, photoCredit } from "../wiki.js";
 import { livery } from "../liveries.js";
+import { carsOfTeam } from "../cars/cardata.js";
 import { mountCar } from "../carviewer.js";
 
 const FLAGS = {
@@ -245,6 +246,7 @@ export async function renderTeam(app, { id, isCurrent }) {
   const scheme = livery(t.name);
   const s = t.stats;
   const last = t.seasons[t.seasons.length - 1];
+  const cars = carsOfTeam(t.name);
   app.innerHTML = `
     <section class="hero profile-hero" style="--c1:${scheme.base};--c2:${scheme.second};--stripe:linear-gradient(90deg,${scheme.base},${scheme.second},${scheme.accent})">
       <div class="hero-content team-head">
@@ -253,6 +255,7 @@ export async function renderTeam(app, { id, isCurrent }) {
           <h1>${esc(t.name)}</h1>
           <div class="muted">${last.season} drivers: ${last.driver_ids.map((d, i) => `<a href="#/driver/${d}">${esc(last.drivers[i])}</a>`).join(", ")}</div>
           ${t.titles.length ? `<div class="crowns">${t.titles.map((y) => `<span class="crown">🏆 ${y}</span>`).join("")}</div>` : ""}
+          ${cars.length ? `<div class="controls" style="margin:14px 0 0">${cars.map((c) => `<a class="btn" href="#/cars/${c.season}/${c.id}">${c.season} car: ${esc(c.chassis)} →</a>`).join("")}</div>` : ""}
         </div>
         <div class="car-stage" id="car" title="Drag to spin"></div>
       </div>

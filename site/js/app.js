@@ -9,6 +9,7 @@ import { renderHistory } from "./views/history.js";
 import { renderH2H } from "./views/h2h.js";
 import { renderWhatIf } from "./views/whatif.js";
 import { renderGames } from "./views/games.js";
+import { renderCars } from "./views/cars.js";
 import { runCleanup } from "./lifecycle.js";
 
 const app = document.getElementById("app");
@@ -32,6 +33,7 @@ function renderNav(season, view) {
     ["race", `#/race/${season}/${latestRound(season)}`, "Races"],
     ["drivers", `#/drivers/${season}`, "Drivers"],
     ["teams", `#/teams/${season}`, "Teams"],
+    ["cars", `#/cars/${season}`, "Cars"],
     ["compare", `#/compare/${season}/${latestRound(season)}`, "Compare"],
     ["history", "#/history", "History"],
     ["games", "#/games", "Games"],
@@ -86,6 +88,8 @@ async function route() {
       await renderTeamsIndex(app, { season, isCurrent });
     } else if (view === "team") {
       await renderTeam(app, { id: args[0], isCurrent });
+    } else if (view === "cars") {
+      await renderCars(app, { season, id: args[1], isCurrent });
     } else if (view === "whatif") {
       await renderWhatIf(app, { season, isCurrent });
     } else if (view === "h2h") {
@@ -121,7 +125,7 @@ async function start() {
   seasonSelect.addEventListener("change", () => {
     const { view } = parseRoute();
     const season = seasonSelect.value;
-    location.hash = ["drivers", "teams", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
+    location.hash = ["drivers", "teams", "cars", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
   });
   document.getElementById("generated").textContent = `Updated ${new Date(index.generated_at).toLocaleString()}`;
   window.addEventListener("hashchange", route);
