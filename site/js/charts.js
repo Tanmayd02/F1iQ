@@ -88,7 +88,12 @@ export function lineChart(container, series, options = {}) {
     svgEl("line", { x1: margin.left, x2: width - margin.right, y1: sy(tick), y2: sy(tick), class: "grid-line" }, axis);
     svgEl("text", { x: margin.left - 8, y: sy(tick) + 4, "text-anchor": "end" }, axis).textContent = yFormat(tick);
   }
-  for (const tick of options.xTicks || niceTicks(xMin, xMax, Math.max(3, Math.floor(plotW / 80)))) {
+  // Thin out x labels that would overlap on narrow screens
+  let xTicks = options.xTicks || niceTicks(xMin, xMax, Math.max(3, Math.floor(plotW / 80)));
+  const longest = Math.max(...xTicks.map((t) => String(xFormat(t)).length), 1);
+  const every = Math.ceil((xTicks.length * (longest * 7 + 10)) / plotW);
+  if (every > 1) xTicks = xTicks.filter((t, i) => i % every === 0 || i === xTicks.length - 1 && (xTicks.length - 1) % every > every / 2);
+  for (const tick of xTicks) {
     svgEl("text", { x: sx(tick), y: height - margin.bottom + 18, "text-anchor": "middle" }, axis).textContent = xFormat(tick);
   }
   for (const marker of options.xMarkers || []) {
@@ -121,6 +126,13 @@ export function lineChart(container, series, options = {}) {
     const path = svgEl("path", { d, class: `series${s.dim ? " dim" : ""}`, stroke: s.color }, plot);
     if (s.dashed) path.setAttribute("stroke-dasharray", "5 3");
     if (s.width) path.setAttribute("stroke-width", s.width);
+    if (s.dots) {
+      s.xs.forEach((x, i) => {
+        const y = s.ys[i];
+        if (x == null || y == null || Number.isNaN(y)) return;
+        svgEl("circle", { cx: sx(x), cy: sy(y), r: s.dots === true ? 3.5 : s.dots, fill: s.color, stroke: "rgba(8,14,32,.9)", "stroke-width": 1.5 }, plot);
+      });
+    }
     if (s.label) {
       const last = s.ys.findLastIndex((v) => v != null);
       if (last >= 0) {

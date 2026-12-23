@@ -21,6 +21,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from transformations.build_tracking import clean_weather
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 GOLD_ROOT = PROJECT_ROOT / "data" / "gold"
 SILVER_ROOT = PROJECT_ROOT / "data" / "silver"
@@ -450,6 +452,7 @@ def export_race(season: int, round_number: int, drivers: dict) -> int:
     if silver_weather_path.exists():
         w = pd.read_parquet(silver_weather_path)
         w = w[w["round"].eq(round_number) & w["session_type"].eq("race")]
+        w = clean_weather(w).dropna(subset=["track_temperature", "air_temperature"], how="all")
         if not w.empty:
             w = w.sort_values("date")
             start = pd.to_datetime(w["date"].iloc[0], utc=True, format="ISO8601")

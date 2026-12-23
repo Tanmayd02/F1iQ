@@ -47,6 +47,18 @@ function latestRound(season) {
   return (done[done.length - 1] || calendar[0] || { round: 1 }).round;
 }
 
+/** Wide tables on phones: fade the right edge while there are more columns to swipe to. */
+function markScrollables() {
+  for (const el of app.querySelectorAll(".table-wrap")) {
+    el.classList.toggle("more", el.scrollWidth - el.clientWidth - el.scrollLeft > 8);
+  }
+}
+document.addEventListener("scroll", (e) => {
+  const el = e.target;
+  if (el?.classList?.contains("table-wrap")) el.classList.toggle("more", el.scrollWidth - el.clientWidth - el.scrollLeft > 8);
+}, true);
+window.addEventListener("resize", () => markScrollables());
+
 async function route() {
   const token = ++renderToken;
   runCleanup();
@@ -86,10 +98,14 @@ async function route() {
       await renderSeason(app, { season, isCurrent });
     }
     window.scrollTo({ top: 0 });
+    markScrollables();
+    setTimeout(markScrollables, 1500);
   } catch (error) {
     console.error(error);
     if (token === renderToken) {
-      app.innerHTML = `<div class="empty">Could not load this page: ${esc(error.message)}</div>`;
+      app.innerHTML = /404/.test(error.message)
+        ? `<div class="empty"><b>We couldn't find that page.</b><br>It may be a driver, team or race we have no data for.<br><br><a href="#/season/${season}">Season</a> · <a href="#/drivers/${season}">Drivers</a> · <a href="#/teams/${season}">Teams</a> · <a href="#/history">History</a></div>`
+        : `<div class="empty">Could not load this page: ${esc(error.message)}<br><br><a href="#/season/${season}">Back to the season</a></div>`;
     }
   }
 }

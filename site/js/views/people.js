@@ -18,6 +18,23 @@ const FLAGS = {
 export const flag = (nationality) => FLAGS[nationality] || "🏁";
 
 /** Whole-year ticks, thinned out for long careers. */
+/** A team colour that stands out on the dark page (some liveries are navy or black). */
+function chartColor(scheme) {
+  const lum = (hex) => {
+    const h = String(hex || "").replace("#", "");
+    if (h.length < 6) return 0;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return [scheme.base, scheme.second, scheme.accent].find((c) => lum(c) > 0.22 && lum(c) < 0.92) || "#8ec5ff";
+}
+
+/** Championship position ticks: P1, P3, P5, P10, P15 ... up to the worst finish. */
+function positionTicks(positions) {
+  const worst = Math.max(...positions, 1);
+  return [1, 3, 5, 10, 15, 20, 25, 30].filter((p) => p <= Math.max(worst, 3));
+}
+
 function yearTicks(years) {
   if (!years.length) return undefined;
   const span = years[years.length - 1] - years[0];
@@ -162,10 +179,10 @@ export async function renderDriver(app, { id, isCurrent, index }) {
   if (d.seasons.length > 1) {
     const seasonsOf = d.seasons.filter((r) => r.champ_position).map((r) => r.season);
     const draw = () => lineChart(app.querySelector("#career"), [{
-      name: d.name, color: scheme.base,
+      name: d.name, color: chartColor(scheme), dots: true, width: 2.5,
       xs: d.seasons.filter((r) => r.champ_position).map((r) => r.season),
       ys: d.seasons.filter((r) => r.champ_position).map((r) => r.champ_position),
-    }], { height: 220, invertY: true, yMin: 1, xLabel: "Season", tooltipFormat: (v) => `P${v}`, xFormat: (v) => String(Math.round(v)), xTicks: yearTicks(seasonsOf) });
+    }], { height: 220, invertY: true, yMin: 1, yTicks: positionTicks(d.seasons.map((r) => r.champ_position || 0)), yFormat: (v) => `P${v}`, xLabel: "Season", tooltipFormat: (v) => `P${v}`, xFormat: (v) => String(Math.round(v)), xTicks: yearTicks(seasonsOf) });
     draw();
     onResize(draw);
   }
@@ -261,10 +278,10 @@ export async function renderTeam(app, { id, isCurrent }) {
   if (t.seasons.some((r) => r.champ_position)) {
     const seasonsOf = t.seasons.filter((r) => r.champ_position).map((r) => r.season);
     const draw = () => lineChart(app.querySelector("#career"), [{
-      name: t.name, color: scheme.base === "#f4f4f4" || scheme.base === "#f2f2f2" ? scheme.second : scheme.base,
+      name: t.name, color: chartColor(scheme), dots: t.seasons.length <= 40, width: 2.5,
       xs: t.seasons.filter((r) => r.champ_position).map((r) => r.season),
       ys: t.seasons.filter((r) => r.champ_position).map((r) => r.champ_position),
-    }], { height: 220, invertY: true, yMin: 1, xLabel: "Season", tooltipFormat: (v) => `P${v}`, xFormat: (v) => String(Math.round(v)), xTicks: yearTicks(seasonsOf) });
+    }], { height: 220, invertY: true, yMin: 1, yTicks: positionTicks(t.seasons.map((r) => r.champ_position || 0)), yFormat: (v) => `P${v}`, xLabel: "Season", tooltipFormat: (v) => `P${v}`, xFormat: (v) => String(Math.round(v)), xTicks: yearTicks(seasonsOf) });
     draw();
     onResize(draw);
   }
