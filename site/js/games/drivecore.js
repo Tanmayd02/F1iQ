@@ -192,6 +192,7 @@ export function stepCar(car, input, track, dt) {
   car.y = where.y;
   const edge = Math.abs(where.offset);
   car.surface = edge <= HALF_WIDTH ? "track" : edge <= HALF_WIDTH + KERB ? "kerb" : "grass";
+  if (input.inPit) car.surface = "track"; // the pit lane is tarmac too
   if (edge > WALL) {
     // Bounce off the barrier back towards the track
     const lx = Math.cos(where.heading); const lz = -Math.sin(where.heading);

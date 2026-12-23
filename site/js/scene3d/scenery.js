@@ -98,19 +98,31 @@ function boardAtlas() {
 }
 
 function crowdTexture() {
-  return canvasTex(256, 256, (ctx, size) => {
-    // Seat rows in a soft blue-grey with a calm, slightly blurred crowd, so it doesn't shimmer
-    ctx.fillStyle = "#5b6478"; ctx.fillRect(0, 0, size, size);
-    const colors = ["#c9574f", "#d58a4a", "#d9d9d9", "#5a7fc0", "#d8bf62", "#4f9d94", "#b8a089", "#7d6a5a", "#8a90a0"];
-    for (let y = 0; y < size; y += 8) {
-      ctx.fillStyle = "#454d5e"; ctx.fillRect(0, y + 6, size, 2);
-      for (let x = 0; x < size; x += 4) {
-        if (Math.random() < 0.25) continue;
-        ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
-        ctx.fillRect(x, y + 1, 4, 5);
+  // Rows of seated fans: heads, shoulders and shirts in team and summer colours,
+  // with empty seats here and there. Softened a little so it doesn't shimmer.
+  return canvasTex(512, 512, (ctx, size) => {
+    ctx.fillStyle = "#4d5568"; ctx.fillRect(0, 0, size, size);
+    const shirts = ["#d23b30", "#ff8a1e", "#f2f2f2", "#2f5fbf", "#f2c63c", "#1e9c8f", "#111", "#7a1f2b", "#3fa0e0", "#e85aa0", "#2d7a3a", "#9aa0aa"];
+    const skin = ["#f1c9a5", "#e0ac83", "#c68a5e", "#8d5a3b", "#5c3a24"];
+    const row = 16;
+    for (let y = 0; y < size; y += row) {
+      ctx.fillStyle = "#3a4152"; ctx.fillRect(0, y + row - 3, size, 3); // seat back
+      // Blocks of one colour: fans of the same team sit together
+      let block = shirts[Math.floor(Math.random() * shirts.length)]; let left = 0;
+      for (let x = 2; x < size; x += 8) {
+        if (left <= 0) { block = shirts[Math.floor(Math.random() * shirts.length)]; left = 4 + Math.random() * 14; }
+        left -= 1;
+        if (Math.random() < 0.12) continue; // empty seat
+        const shirt = Math.random() < 0.65 ? block : shirts[Math.floor(Math.random() * shirts.length)];
+        const jitter = Math.random() * 2;
+        ctx.fillStyle = shirt; ctx.beginPath(); ctx.roundRect(x - 0.5, y + 7 - jitter, 7, 7, 2.5); ctx.fill();
+        ctx.fillStyle = skin[Math.floor(Math.random() * skin.length)];
+        ctx.beginPath(); ctx.arc(x + 3, y + 4.5 - jitter, 2.6, 0, Math.PI * 2); ctx.fill();
+        if (Math.random() < 0.25) { ctx.fillStyle = Math.random() < 0.5 ? "#222" : shirt; ctx.fillRect(x + 0.5, y + 1.6 - jitter, 5, 1.6); } // caps
+        if (Math.random() < 0.02) { ctx.fillStyle = block; ctx.fillRect(x + 5, y - 6, 9, 6); ctx.fillStyle = "#ddd"; ctx.fillRect(x + 5, y - 6, 1, 12); } // flags
       }
     }
-    ctx.filter = "blur(0.8px)";
+    ctx.filter = "blur(0.4px)";
     ctx.drawImage(ctx.canvas, 0, 0);
     ctx.filter = "none";
   });
@@ -128,7 +140,7 @@ function grandstand(length, rows, crowd, mats) {
   body.translate(0, 0, -length / 2);
   // Seats texture on the stepped top, plain concrete elsewhere
   const uv = body.attributes.uv;
-  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, body.attributes.position.getZ(i) / 14, (body.attributes.position.getX(i) + body.attributes.position.getY(i)) / 8);
+  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, body.attributes.position.getZ(i) / 38, (body.attributes.position.getX(i) + body.attributes.position.getY(i)) / 80);
   const stand = new THREE.Mesh(body, [mats.concrete, crowd]);
   stand.castShadow = true; stand.receiveShadow = true;
   g.add(stand);
@@ -183,6 +195,7 @@ export function decorate(group, points, corners, { mobile }) {
   const paint = (w, l, map) => new THREE.Mesh(new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2),
     new THREE.MeshStandardMaterial({ color: "#ffffff", map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }));
   const startLine = paint(TRACK_WIDTH, 1.2, chequer);
+  startLine.userData.gridPaint = true;
   group.add(place(startLine, pointAt(0), 0, 0.075));
   const slotGeom = new THREE.BufferGeometry();
   const slotParts = [];
@@ -201,7 +214,9 @@ export function decorate(group, points, corners, { mobile }) {
   if (slotParts.length) {
     const merged = THREE.mergeGeometries(slotParts);
     slotGeom.copy(merged);
-    group.add(new THREE.Mesh(slotGeom, new THREE.MeshStandardMaterial({ color: "#f0f0f0", roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 })));
+    const slots = new THREE.Mesh(slotGeom, new THREE.MeshStandardMaterial({ color: "#f0f0f0", roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }));
+    slots.userData.gridPaint = true;
+    group.add(slots);
   }
 
   // Corners: find the point nearest each corner marker and which side is the outside.
