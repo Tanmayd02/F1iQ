@@ -635,3 +635,33 @@ body.no-scroll { overflow: hidden; }
 /* Wide tables: a fade on the right edge says there is more to swipe to */
 .table-wrap { position: relative; }
 .table-wrap.more { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
+
+/* Race game: tyre, weather and pit stop */
+.d-tyre { position: absolute; left: 10px; bottom: 96px; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 12px; background: rgba(8, 14, 32, .72); border: 1px solid rgba(255, 255, 255, .12); pointer-events: none; transition: opacity .4s; }
+.d-tyre canvas { width: 52px; height: 52px; }
+.d-tyre b { display: block; font-size: .82rem; }
+.d-tyre small { display: block; font-size: .7rem; opacity: .75; line-height: 1.35; }
+.d-pit { position: absolute; right: 10px; bottom: 150px; display: flex; gap: 6px; transition: opacity .4s; }
+.d-pitbtn { font: 900 .78rem/1 system-ui, sans-serif; letter-spacing: .08em; padding: 10px 14px; border-radius: 10px; color: #fff; background: rgba(8, 14, 32, .75); border: 2px solid rgba(255, 255, 255, .25); cursor: pointer; touch-action: none; }
+.d-pitbtn.on { background: #ffd23f; color: #1a1400; border-color: #ffd23f; animation: d-pulse 1s infinite; }
+@keyframes d-pulse { 50% { filter: brightness(1.25); } }
+.d-nexttyre { --tc: #fff; width: 38px; border-radius: 50%; font: 900 .9rem/1 system-ui, sans-serif; color: #fff; background: #16161c; border: 3px solid var(--tc); cursor: pointer; touch-action: none; }
+.d-rain { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: linear-gradient(180deg, rgba(60, 70, 85, .55), rgba(40, 48, 60, .15) 45%, transparent 70%); }
+.d-cmp { --tc: #fff; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%; border: 2px solid var(--tc); font: 900 .55rem/1 system-ui, sans-serif; font-style: normal; color: #fff; background: #16161c; vertical-align: middle; }
+.d-results .d-cmp { margin: 0 2px 0 0; }
+.d-inpit { margin-left: 6px; font: 900 .55rem/1 system-ui, sans-serif; font-style: normal; padding: 2px 4px; border-radius: 4px; background: #ffd23f; color: #1a1400; }
+.drive-stage.quali-mode .d-tyre, .drive-stage.quali-mode .d-pit { display: none; }
+.drive-stage.cinematic .d-tyre, .drive-stage.cinematic .d-pit { opacity: 0; pointer-events: none; }
+@media (max-width: 640px) {
+  .d-tyre { bottom: 170px; left: 6px; padding: 4px 8px 4px 4px; }
+  .d-tyre canvas { width: 40px; height: 40px; }
+  .d-pit { bottom: auto; top: 250px; right: 6px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .d-tyre { left: auto; right: 6px; top: 150px; bottom: auto; padding: 3px 8px 3px 3px; }
+  .d-tyre canvas { width: 36px; height: 36px; }
+  .d-tyre small:last-child { display: none; }
+  .d-pit { right: auto; left: 50%; transform: translateX(-50%); top: 6px; bottom: auto; }
+  .d-pitbtn { padding: 7px 10px; }
+  .d-nexttyre { width: 30px; }
+}
