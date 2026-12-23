@@ -10,7 +10,7 @@ import { best } from "../games/scores.js";
 const GAMES = [
   {
     key: "drive", title: "Race the field", icon: "🏎️",
-    blurb: "Drive any real track yourself and race up to 19 rivals, who drive their real qualifying laps. Start lights, tyre smoke, overtakes, and you can load your own car model.",
+    blurb: "Drive any real track yourself and race up to 19 rivals, who drive their real qualifying laps. Start lights, tyre smoke, overtakes, and online races with friends.",
     score: () => (best("drive-any") ? `Best finish: ${best("drive-any").label}` : ""),
   },
   {
