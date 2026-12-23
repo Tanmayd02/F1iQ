@@ -45,12 +45,12 @@ export function skyAndLight(scene, renderer, { mobile }) {
   ground.position.y = -2;
   envScene.add(ground);
   scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-  scene.environmentIntensity = 0.3;
+  scene.environmentIntensity = 0.15;
   pmrem.dispose();
 
   scene.fog = new THREE.Fog("#aac6e2", 600, 4200);
-  scene.add(new THREE.HemisphereLight("#cfe4ff", "#4a6a35", 0.35));
-  const sun = new THREE.DirectionalLight("#fff1d8", 2.4);
+  scene.add(new THREE.HemisphereLight("#cfe4ff", "#4a6a35", 0.14));
+  const sun = new THREE.DirectionalLight("#fff1d8", 3.6);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0003;
@@ -98,33 +98,43 @@ function boardAtlas() {
 }
 
 function crowdTexture() {
-  // Rows of seated fans: heads, shoulders and shirts in team and summer colours,
-  // with empty seats here and there. Softened a little so it doesn't shimmer.
-  return canvasTex(512, 512, (ctx, size) => {
-    ctx.fillStyle = "#4d5568"; ctx.fillRect(0, 0, size, size);
-    const shirts = ["#d23b30", "#ff8a1e", "#f2f2f2", "#2f5fbf", "#f2c63c", "#1e9c8f", "#111", "#7a1f2b", "#3fa0e0", "#e85aa0", "#2d7a3a", "#9aa0aa"];
+  // Rows of seated fans, drawn small and varied: heads with hair or caps, shoulders and
+  // shirts in team and summer colours, some arms up, a few empty seats and the odd flag.
+  return canvasTex(1024, 1024, (ctx, size) => {
+    const R = Math.random;
+    const pick = (a) => a[Math.floor(R() * a.length)];
+    ctx.fillStyle = "#3b4253"; ctx.fillRect(0, 0, size, size);
+    const shirts = ["#d23b30", "#ff8a1e", "#f2f2f2", "#2f5fbf", "#f2c63c", "#1e9c8f", "#16181c", "#7a1f2b", "#3fa0e0", "#e85aa0", "#2d7a3a", "#9aa0aa", "#c9b79a", "#5a3d8a"];
     const skin = ["#f1c9a5", "#e0ac83", "#c68a5e", "#8d5a3b", "#5c3a24"];
-    const row = 16;
+    const hair = ["#1b1410", "#3a2a1c", "#6b4a2a", "#b08a4a", "#222", "#8a8a8a"];
+    const row = 22;
     for (let y = 0; y < size; y += row) {
-      ctx.fillStyle = "#3a4152"; ctx.fillRect(0, y + row - 3, size, 3); // seat back
-      // Blocks of one colour: fans of the same team sit together
-      let block = shirts[Math.floor(Math.random() * shirts.length)]; let left = 0;
-      for (let x = 2; x < size; x += 8) {
-        if (left <= 0) { block = shirts[Math.floor(Math.random() * shirts.length)]; left = 4 + Math.random() * 14; }
+      ctx.fillStyle = "#2c3240"; ctx.fillRect(0, y + row - 4, size, 4); // seat backs
+      ctx.fillStyle = "rgba(255,255,255,0.05)"; ctx.fillRect(0, y + row - 4, size, 1);
+      let block = pick(shirts); let left = 0;
+      for (let x = 3 + (y / row % 2) * 5; x < size; x += 10 + R() * 1.5) {
+        if (left <= 0) { block = pick(shirts); left = 2 + R() * 6; }
         left -= 1;
-        if (Math.random() < 0.12) continue; // empty seat
-        const shirt = Math.random() < 0.65 ? block : shirts[Math.floor(Math.random() * shirts.length)];
-        const jitter = Math.random() * 2;
-        ctx.fillStyle = shirt; ctx.beginPath(); ctx.roundRect(x - 0.5, y + 7 - jitter, 7, 7, 2.5); ctx.fill();
-        ctx.fillStyle = skin[Math.floor(Math.random() * skin.length)];
-        ctx.beginPath(); ctx.arc(x + 3, y + 4.5 - jitter, 2.6, 0, Math.PI * 2); ctx.fill();
-        if (Math.random() < 0.25) { ctx.fillStyle = Math.random() < 0.5 ? "#222" : shirt; ctx.fillRect(x + 0.5, y + 1.6 - jitter, 5, 1.6); } // caps
-        if (Math.random() < 0.02) { ctx.fillStyle = block; ctx.fillRect(x + 5, y - 6, 9, 6); ctx.fillStyle = "#ddd"; ctx.fillRect(x + 5, y - 6, 1, 12); } // flags
+        if (R() < 0.08) continue; // empty seat
+        const shirt = R() < 0.4 ? block : pick(shirts);
+        const lean = (R() - 0.5) * 2; const up = R() * 2.5;
+        const cx = x + lean; const top = y + 3 - up;
+        // body, slightly darker at the bottom
+        ctx.fillStyle = shirt; ctx.beginPath(); ctx.roundRect(cx - 4, top + 8, 8, 10, [3, 3, 1, 1]); ctx.fill();
+        ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(cx - 4, top + 14, 8, 4);
+        if (R() < 0.12) { // arms up, cheering
+          ctx.strokeStyle = shirt; ctx.lineWidth = 2; ctx.beginPath();
+          ctx.moveTo(cx - 3.5, top + 10); ctx.lineTo(cx - 6, top + 1); ctx.moveTo(cx + 3.5, top + 10); ctx.lineTo(cx + 6, top + 1); ctx.stroke();
+        }
+        // head with hair, a cap or a hat
+        ctx.fillStyle = pick(skin); ctx.beginPath(); ctx.ellipse(cx, top + 5, 3, 3.4, 0, 0, Math.PI * 2); ctx.fill();
+        const h = R();
+        if (h < 0.22) { ctx.fillStyle = R() < 0.5 ? block : "#1d1f24"; ctx.fillRect(cx - 3.4, top + 1.2, 6.8, 2.2); ctx.fillRect(cx - 1, top + 2.6, 5.5, 1.1); }
+        else if (h < 0.85) { ctx.fillStyle = pick(hair); ctx.beginPath(); ctx.ellipse(cx, top + 3, 3.2, 2, 0, Math.PI, Math.PI * 2); ctx.fill(); }
+        ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(cx + 1.4, top + 3, 1.6, 4.5); // shade on the head
+        if (R() < 0.012) { ctx.fillStyle = block; ctx.fillRect(cx + 4, top - 9, 13, 8); ctx.fillStyle = "#ddd"; ctx.fillRect(cx + 4, top - 9, 1, 18); }
       }
     }
-    ctx.filter = "blur(0.4px)";
-    ctx.drawImage(ctx.canvas, 0, 0);
-    ctx.filter = "none";
   });
 }
 

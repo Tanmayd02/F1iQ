@@ -473,7 +473,7 @@ export function contactShadow() {
     const size = 128; const data = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) {
       const d = Math.min(1, Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2));
-      const a = d < 0.55 ? 0.75 - (0.3 * d) / 0.55 : 0.45 * (1 - (d - 0.55) / 0.45);
+      const a = d < 0.5 ? 0.92 - (0.25 * d) / 0.5 : 0.67 * (1 - (d - 0.5) / 0.5) ** 1.5;
       data[(y * size + x) * 4 + 3] = Math.round(255 * a);
     }
     blobTexture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
@@ -481,7 +481,7 @@ export function contactShadow() {
     blobTexture.needsUpdate = true;
   }
   const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.9, 6.6).rotateX(-Math.PI / 2),
+    new THREE.PlaneGeometry(3.3, 7.0).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: blobTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 }),
   );
   mesh.position.y = 0.03;
