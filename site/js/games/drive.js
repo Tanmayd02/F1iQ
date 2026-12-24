@@ -255,7 +255,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const painted = theme ? await paintedCars(raceTeams.map((team) => {
     const d = Object.values(race.drivers).find((x) => x.team === team);
     return { team, scheme: livery(team, d?.color || "#888") };
-  }), { sponsors: season >= 2026 }).catch(() => new Map()) : new Map();
+  }), { sponsors: season >= 2026, light: mobile }).catch(() => new Map()) : new Map();
   const carFor = (code, compound, opts, isPlayer) => {
     const own = makeCar(scheme(code), compound, opts, isPlayer);
     if (own.userData.custom || !theme) return own;
@@ -265,9 +265,32 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     else if (painted.has(team) && !hasOwnTexture(team)) car = painted.get(team).clone(true);
     else if (realTemplates && (hasOwnTexture(team) || !mobile)) car = realCar(realTemplates, team, scheme(code));
     if (!car) return own;
-    // On phones only your own car casts a shadow, which keeps the frame rate up
-    if (mobile && !isPlayer) car.traverse((m) => { if (m.isMesh) m.castShadow = false; });
-    return car;
+    if (isPlayer) return car;
+    // Rivals carry both: the detailed liveried car up close, the light built-in car (same colours) further away
+    if (mobile) car.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+    const far = makeCar(scheme(code), compound, { ...opts, lod: "low" }, false);
+    const farParts = [...far.children];
+    far.add(car);
+    far.userData.lod = { near: car, far: farParts, close: true };
+    return far;
+  };
+  // Shows the detailed model only on the rivals nearest the camera
+  let lodAt = 0;
+  const lodCam = new THREE.Vector3();
+  const updateLods = (now) => {
+    if (now - lodAt < 250) return;
+    lodAt = now;
+    camera.getWorldPosition(lodCam);
+    const range = mobile ? 45 : 90, most = mobile ? 3 : 8;
+    const list = carObjects.filter((m) => m.userData.lod).map((m) => ({ m, d: m.position.distanceTo(lodCam) })).sort((a, b) => a.d - b.d);
+    list.forEach(({ m, d }, i) => {
+      const close = d < range && i < most;
+      const lod = m.userData.lod;
+      if (lod.close === close) return;
+      lod.close = close;
+      lod.near.visible = close;
+      for (const p of lod.far) p.visible = !close;
+    });
   };
   const ultra = !!theme && !mobile && settings.gfx !== "high";
   const trees = buildTrees(points, terrain.heightAt, Math.round((mobile ? 550 : ultra ? 3600 : 1800) * Math.min(2.2, Math.max(1, theme?.treeMul || 1))), { classic: !theme });
@@ -1972,6 +1995,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       }
       updateCrews(stops, now / 1000);
     }
+    updateLods(now);
     if (pipeline) {
       pipeline.render();
     } else renderer.render(scene, camera);
