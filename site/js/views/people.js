@@ -6,6 +6,7 @@ import { wikiProfile, wikiThumbs, photoCredit } from "../wiki.js";
 import { chartColor, livery } from "../liveries.js";
 import { carsOfTeam } from "../cars/cardata.js";
 import { mountCar } from "../carviewer.js";
+import { modelCredit, modelFor } from "../garage/models.js";
 
 const FLAGS = {
   British: "🇬🇧", English: "🇬🇧", Scottish: "🇬🇧", Welsh: "🇬🇧", Dutch: "🇳🇱", German: "🇩🇪", "East German": "🇩🇪", Spanish: "🇪🇸",
@@ -236,7 +237,7 @@ export async function renderTeam(app, { id, isCurrent }) {
   const scheme = livery(t.name);
   const s = t.stats;
   const last = t.seasons[t.seasons.length - 1];
-  const cars = carsOfTeam(t.name);
+  const cars = carsOfTeam(t.name); const newest = [...cars].sort((a, b) => b.season - a.season)[0] || null;
   app.innerHTML = `
     <section class="hero profile-hero" style="--c1:${scheme.base};--c2:${scheme.second};--stripe:linear-gradient(90deg,${scheme.base},${scheme.second},${scheme.accent})">
       <div class="hero-content team-head">
@@ -250,7 +251,7 @@ export async function renderTeam(app, { id, isCurrent }) {
         <div class="car-stage" id="car" title="Drag to spin"></div>
       </div>
     </section>
-    <p class="note">3D car styled on the team's colours; not the official livery.</p>
+    <p class="note">${newest && modelFor(newest) ? modelCredit(modelFor(newest)) : "3D car styled on the team's colours; not the official livery."}</p>
     <div class="grid cols-4 stats-2" style="margin-top:12px">
       ${[["Races", s.entries], ["Wins", s.wins], ["Podiums", s.podiums], ["Poles", s.poles], ["One-twos", s.one_twos], ["Constructors' titles", s.titles], ["Drivers' titles", s.driver_titles], ["Drivers", s.drivers]]
         .map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}
@@ -267,7 +268,7 @@ export async function renderTeam(app, { id, isCurrent }) {
         <tbody>${[...t.seasons].reverse().map((r) => `<tr><td><a href="#/history/${r.season}">${r.season}</a></td><td>${r.driver_ids.map((d, i) => `<a href="#/driver/${d}">${esc(r.drivers[i].split(" ").pop())}</a>`).join(", ")}</td>
           <td class="num">${r.wins}</td><td class="num">${num(r.champ_points)}</td><td class="num">${r.champ_position ? `P${r.champ_position}` : "–"}</td></tr>`).join("")}</tbody></table></div></div>
     </div>`;
-  mountCar(app.querySelector("#car"), scheme);
+  mountCar(app.querySelector("#car"), scheme, { car: newest });
   if (t.seasons.some((r) => r.champ_position)) {
     const seasonsOf = t.seasons.filter((r) => r.champ_position).map((r) => r.season);
     const draw = () => lineChart(app.querySelector("#career"), [{

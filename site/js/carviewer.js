@@ -1,65 +1,29 @@
-// A rotating 3D car in a team's colours (drag to spin it).
-import * as THREE from "../vendor/three.min.js";
+// A 3D car in a box on the page: turn it, zoom in, change its livery.
+// 2026 cars use the detailed models. Older cars, and any model that fails to load, use the car drawn by code.
 import { buildCar, disposeCar } from "./scene3d/car.js";
-import { cleanup } from "./lifecycle.js";
+import { detailedParts, wholeCar } from "./garage/realmodel.js";
+import { modelFor } from "./garage/models.js";
+import { studio, whenNear } from "./garage/studio.js";
 
-export function mountCar(container, scheme) {
-  const canvas = document.createElement("canvas");
-  container.appendChild(canvas);
-  let renderer;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  } catch {
-    container.innerHTML = "";
-    return null;
-  }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-  camera.position.set(6.3, 2.9, 6.3);
-  camera.lookAt(0, 0.35, 0);
-  scene.add(new THREE.HemisphereLight("#ffffff", "#444455", 1.6));
-  const key = new THREE.DirectionalLight("#ffffff", 2.4);
-  key.position.set(5, 8, 4);
-  scene.add(key);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(3.5, 48), new THREE.MeshStandardMaterial({ color: "#1b2a55", roughness: 0.6 }));
-  floor.rotation.x = -Math.PI / 2;
-  scene.add(floor);
-  let car = buildCar(scheme, "#ff3b3b", { lod: "show" });
-  scene.add(car);
-  /** Repaint the car: swap in one with the new colours, keeping its angle. */
-  const setScheme = (next) => {
-    const old = car;
-    car = buildCar(next, "#ff3b3b", { lod: "show" });
-    scene.add(car);
-    scene.remove(old);
-    disposeCar(old);
+/**
+ * car: the catalogue entry, to pick its model. original: show the livery in the model's own textures, when it has one.
+ * model: show this model as it is, for a car outside the catalogue. Returns { setScheme, look }, or null without WebGL.
+ */
+export function mountCar(box, scheme, { car = null, original = true, model = null, ...options } = {}) {
+  let current = null; let turn = 0; let colours = scheme; let own = original;
+  const view = studio(box, { label: car ? `3D ${car.chassis}. Drag or use the arrow keys to turn it.` : "3D car. Drag to turn it.", ...options }); if (!view) return null;
+  const note = document.createElement("span"); note.className = "car-loading"; note.textContent = "Loading the 3D car…"; note.setAttribute("role", "status"); box.append(note);
+  view.shade.visible = false; // no shadow before there is a car
+  const clear = () => { current?.(); current = null; view.car.clear(); };
+  const simple = () => { const c = buildCar(colours, "#ff3b3b", { lod: "show" }); clear(); view.car.add(c); current = () => disposeCar(c); };
+  const draw = async () => {
+    const mine = ++turn; let made = null;
+    if (model) { try { made = await wholeCar(model); } catch { note.textContent = "This 3D car didn't load. Try again when you're online."; return; } }
+    else if (car && modelFor(car)) { try { made = await detailedParts(car, colours, { original: own }); } catch { /* offline, or the file is missing: draw the simple car */ } }
+    if (mine !== turn || view.gone()) { made?.materials.forEach((m) => m.dispose()); return; }
+    if (made) { clear(); view.car.add(...Object.values(made.groups)); current = () => made.materials.forEach((m) => m.dispose()); } else simple();
+    note.remove(); view.shade.visible = true; view.wake(true);
   };
-
-  let angle = 0.6; let dragging = false; let lastX = 0; let velocity = 0.25;
-  canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener("pointermove", (e) => { if (!dragging) return; const dx = e.clientX - lastX; lastX = e.clientX; angle += dx * 0.01; velocity = dx * 0.6; });
-  canvas.addEventListener("pointerup", () => { dragging = false; });
-  canvas.style.touchAction = "pan-y";
-
-  const resize = () => {
-    const w = container.clientWidth; const h = container.clientHeight || 260;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h; camera.updateProjectionMatrix();
-  };
-  resize();
-  let frame; let prev = performance.now();
-  const tick = (now) => {
-    const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
-    if (!dragging) { velocity += (0.25 - velocity) * dt * 1.5; angle += velocity * dt; }
-    car.rotation.y = angle;
-    renderer.render(scene, camera);
-    frame = requestAnimationFrame(tick);
-  };
-  frame = requestAnimationFrame(tick);
-  const observer = new ResizeObserver(resize);
-  observer.observe(container);
-  cleanup.push(() => { cancelAnimationFrame(frame); observer.disconnect(); disposeCar(car); renderer.dispose(); });
-  return { setScheme };
+  whenNear(box, draw);
+  return { setScheme: (next, { original: keep = false } = {}) => { colours = next; own = keep; draw(); }, look: view.look, zoom: view.zoom };
 }

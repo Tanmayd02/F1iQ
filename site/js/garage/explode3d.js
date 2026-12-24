@@ -1,8 +1,10 @@
 // The exploded 3D car: every component is its own piece, so it can be pulled apart, hidden, or looked at alone.
-// Illustrative geometry built from code, in metres: +Z forward, +Y up. Not a team's CAD.
+// 2026 cars use the detailed models for everything you can see. The rest, and every 2025 car, is illustrative geometry
+// built from code, in metres: +Z forward, +Y up. Not a team's CAD.
 import * as THREE from "../../vendor/three.min.js";
 import { painter, loft, plate, boxG, rod, colorize, luminance, sharedMaterials, paintMaterial, sidewallMaterial } from "../scene3d/car.js";
-import { cleanup } from "../lifecycle.js";
+import { detailedParts } from "./realmodel.js";
+import { studio, whenNear } from "./studio.js";
 import { features } from "./carshape.js";
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -158,68 +160,56 @@ function buildParts(car, scheme) {
   return parts;
 }
 
-/** Shows the car in a box on the page. onPick(id) is called when a part is tapped. Returns null without WebGL. */
-export function mountExploded(box, car, scheme, onPick = () => {}) {
-  const canvas = document.createElement("canvas"); let renderer;
-  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); } catch { return null; }
-  box.prepend(canvas); canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", `3D ${car.chassis} that can be pulled apart`);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-  scene.add(new THREE.HemisphereLight("#ffffff", "#3c4a6e", 1.9));
-  for (const [x, y, z, power] of [[5, 8, 4, 2.4], [-6, 4, -5, 1.4], [0, -4, 2, 0.5]]) { const l = new THREE.DirectionalLight("#ffffff", power); l.position.set(x, y, z); scene.add(l); }
-  const root = new THREE.Group(); scene.add(root);
-  let parts = null; const state = { explode: 0, want: 0, body: true, only: null, on: null }; const glow = new Map();
+/** The detailed shell where there is a model, with our own drawing of what teams keep hidden: engine, battery, gearbox and crash structure. */
+const HIDDEN = ["power-unit", "energy-store", "gearbox"];
+async function allParts(car, scheme, original) {
+  const drawn = buildParts(car, scheme); let real = null;
+  try { real = await detailedParts(car, scheme, { original }); } catch { /* the drawn car still works */ }
+  if (!real) return { groups: drawn, materials: drawn.materials, drawn: Object.keys(AWAY) };
+  const groups = {};
+  for (const id of Object.keys(AWAY)) {
+    const g = groups[id] = new THREE.Group(); if (real.groups[id]) g.add(...real.groups[id].children.slice());
+    if (HIDDEN.includes(id) || !real.groups[id]) for (const c of drawn[id].children.slice()) g.add(c); else drawn[id].traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    for (const c of g.children) if (c.userData.corner) c.userData.away = [c.userData.corner[1] * SIDEWAYS[id], 0, 0];
+  }
+  return { groups, materials: [...drawn.materials, ...real.materials], drawn: HIDDEN };
+}
+const SIDEWAYS = { tyres: 0.95, "brake-ducts": 0.62, "front-suspension": 0.28, "rear-suspension": 0.28 };
 
-  const forget = () => { if (!parts) return; root.traverse((o) => { if (o.isMesh) o.geometry.dispose(); }); for (const g of glow.values()) g.dispose(); glow.clear(); parts.materials.forEach((x) => x.dispose()); root.clear(); };
-  const apply = () => {
+/** Shows the car in a box on the page. onPick(id) is called when a part is tapped. Returns null without WebGL. */
+export function mountExploded(box, car, scheme, onPick = () => {}, { original = true } = {}) {
+  let parts = null; let made = null; const state = { explode: 0, want: 0, body: true, only: null, on: null }; const glow = new Map(); const box3 = new THREE.Box3(); let turn = 0;
+  const frame = (dt, view) => {
+    if (!parts) return false; let moving = false;
+    if (Math.abs(state.want - state.explode) > 0.002) { state.explode += (state.want - state.explode) * Math.min(1, dt * 7); apply(); moving = true; }
+    const want = state.only ? focus() : { at: V(0, 0.4 + state.explode * 0.2, -state.explode * 0.1), scale: 1 + state.explode * 0.72 };
+    if (view.target.distanceTo(want.at) > 0.004) { view.target.lerp(want.at, Math.min(1, dt * 7)); moving = true; }
+    if (Math.abs(scale - want.scale) > 0.004) { const next = scale + (want.scale - scale) * Math.min(1, dt * 7); view.dist *= next / scale; scale = next; moving = true; }
+    return moving;
+  };
+  let scale = 1; const focus = () => { box3.setFromObject(parts[state.only]); return { at: box3.getCenter(V(0, 0, 0)), scale: Math.max(0.24, box3.getSize(V(0, 0, 0)).length() * 0.24) }; };
+  const view = studio(box, { label: `3D ${car.chassis} that can be pulled apart`, yaw: 0.75, pitch: 0.4, dist: 9.6, floor: false, frame, onTap: (ray) => {
+    if (!parts) return; let o = ray.intersectObjects(view.car.children.filter((g) => g.visible), true)[0]?.object; while (o && !o.userData.id) o = o.parent; if (o) onPick(o.userData.id);
+  } });
+  if (!view) return null;
+  const note = document.createElement("span"); note.className = "car-loading"; note.textContent = "Loading the 3D car…"; note.setAttribute("role", "status"); box.append(note);
+
+  function apply() {
+    view.shade.visible = !state.only && state.explode < 0.4;
     for (const [id, g] of Object.entries(parts)) {
-      if (id === "materials") continue;
       g.position.set(...AWAY[id].map((v) => v * state.explode)); g.children.forEach((c) => { if (c.userData.away) { const p = c.userData.home || (c.userData.home = c.position.clone()); c.position.set(p.x + c.userData.away[0] * state.explode, p.y, p.z); } });
       g.visible = state.only ? id === state.only : state.body || !BODYWORK.has(id);
       g.traverse((o) => { if (!o.isMesh) return; const own = o.userData.own || (o.userData.own = o.material); if (id !== state.on || state.only) { o.material = own; return; }
-        if (!glow.has(own)) { const c = own.clone(); c.emissive = new THREE.Color("#ffb000"); c.emissiveIntensity = 0.45; glow.set(own, c); } o.material = glow.get(own); });
+        if (!glow.has(own)) { const c = own.clone(); c.onBeforeCompile = own.onBeforeCompile; c.customProgramCacheKey = own.customProgramCacheKey; c.emissive = new THREE.Color("#ffb000"); c.emissiveMap = null; c.emissiveIntensity = 0.42; glow.set(own, c); } o.material = glow.get(own); });
     }
+  }
+  const forget = () => { view.car.clear(); for (const g of glow.values()) g.dispose(); glow.clear(); made?.materials.forEach((m) => m.dispose()); made = null; parts = null; };
+  const build = async (colours, keep) => {
+    const mine = ++turn; const next = await allParts(car, colours, keep); if (mine !== turn || view.gone()) { next.materials.forEach((m) => m.dispose()); return; }
+    forget(); made = next; parts = Object.fromEntries(Object.keys(AWAY).map((id) => [id, next.groups[id]])); for (const [id, g] of Object.entries(parts)) { g.userData.id = id; view.car.add(g); }
+    note.remove(); apply(); view.wake(true);
   };
-  const build = (colours) => { forget(); parts = buildParts(car, colours); for (const [id, g] of Object.entries(parts)) if (id !== "materials") { g.userData.id = id; root.add(g); } apply(); };
-  build(scheme);
-
-  // Drag to turn, pinch or wheel to zoom, tap to pick.
-  let yaw = -0.75; let pitch = 0.42; let dist = 7.6; let spin = !matchMedia("(prefers-reduced-motion: reduce)").matches; let dirty = true;
-  const touches = new Map(); let moved = 0; let gap = 0; const target = V(0, 0.4, 0);
-  canvas.addEventListener("pointerdown", (e) => { touches.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; spin = false; canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener("pointermove", (e) => {
-    const was = touches.get(e.pointerId); if (!was) return;
-    touches.set(e.pointerId, [e.clientX, e.clientY]); dirty = true;
-    if (touches.size === 2) { const [a, b] = [...touches.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (gap) dist = Math.max(2.4, Math.min(15, (dist * gap) / d)); gap = d; moved = 99; return; }
-    const dx = e.clientX - was[0]; const dy = e.clientY - was[1]; moved += Math.abs(dx) + Math.abs(dy); yaw -= dx * 0.008; pitch = Math.max(-0.5, Math.min(1.45, pitch + dy * 0.006));
-  });
-  const ray = new THREE.Raycaster();
-  const lift = (e) => {
-    const tap = e.type === "pointerup" && touches.size === 1 && moved < 7; touches.delete(e.pointerId); gap = 0; if (!tap) return;
-    const r = canvas.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
-    let o = ray.intersectObjects(root.children.filter((g) => g.visible), true)[0]?.object; while (o && !o.userData.id) o = o.parent; if (o) onPick(o.userData.id);
-  };
-  canvas.addEventListener("pointerup", lift); canvas.addEventListener("pointercancel", lift);
-  canvas.addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); dist = Math.max(2.4, Math.min(15, dist * (1 + e.deltaY * 0.004))); dirty = true; }, { passive: false });
-  canvas.style.touchAction = "pan-y";
-
-  const size = () => { const w = box.clientWidth; const h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true; };
-  size(); const seen = new ResizeObserver(size); seen.observe(box);
-  let frame; let prev = performance.now(); const box3 = new THREE.Box3();
-  const tick = (now) => {
-    const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
-    if (Math.abs(state.want - state.explode) > 0.001) { state.explode += (state.want - state.explode) * Math.min(1, dt * 7); apply(); dirty = true; }
-    if (spin) { yaw += dt * 0.22; dirty = true; }
-    if (dirty && box.clientWidth) {
-      dirty = false; let d = dist * (camera.aspect < 1.2 ? 1.2 / camera.aspect : 1) * (1 + state.explode * 0.72);
-      if (state.only) { box3.setFromObject(parts[state.only]); box3.getCenter(target); d = Math.max(1.6, box3.getSize(V(0, 0, 0)).length() * 1.9) * (camera.aspect < 1.2 ? 1.2 / camera.aspect : 1) * (dist / 7.6); } else target.set(0, 0.35 + state.explode * 0.2, -state.explode * 0.1);
-      camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * d, target.y + Math.sin(pitch) * d, target.z + Math.cos(yaw) * Math.cos(pitch) * d); camera.lookAt(target); renderer.render(scene, camera);
-    }
-    frame = requestAnimationFrame(tick);
-  };
-  frame = requestAnimationFrame(tick);
-  const stop = () => { cancelAnimationFrame(frame); seen.disconnect(); forget(); renderer.dispose(); canvas.remove(); };
-  cleanup.push(stop);
-  const set = (more) => { Object.assign(state, more); apply(); dirty = true; };
-  return { explode: (v) => { state.want = v; dirty = true; }, bodywork: (v) => set({ body: v }), isolate: (id) => set({ only: id }), select: (id) => set({ on: id }), setScheme: (s) => { build(s); dirty = true; }, turn: (y, p) => { yaw = y; pitch = p; spin = false; dirty = true; }, stop };
+  whenNear(box, () => build(scheme, original));
+  const set = (more) => { Object.assign(state, more); if (parts) apply(); view.wake(true); };
+  return { explode: (v) => { state.want = v; view.wake(true); }, bodywork: (v) => set({ body: v }), isolate: (id) => set({ only: id }), select: (id) => set({ on: id }), setScheme: (s, { original: keep = false } = {}) => build(s, keep), look: view.look, stop: () => { turn += 1; forget(); view.stop(); } };
 }

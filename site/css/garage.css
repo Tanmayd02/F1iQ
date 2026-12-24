@@ -110,3 +110,16 @@
 }
 @media (prefers-reduced-motion: reduce) { .flow { animation: none; } .g-door { transition: none; } }
 @media (max-width: 760px) { .g-cmp { width: 100%; min-width: 0; } .g-cmp th, .g-cmp td { overflow-wrap: break-word; } .g-cmp tr > :first-child { width: 29%; } .g-cmp thead th { font-size: 12px; } .g-cmp tbody th { font-size: 12px; } .table-wrap:has(> .g-cmp) { -webkit-mask-image: none; mask-image: none; } .eng-box text { font-size: 17px; } .eng-box .s { font-size: 14px; } }
+
+/* The 3D showroom, and the detailed drawings */
+.g-show { position: relative; margin: 16px 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #22376f 0%, #101b3a 60%, #0b142c 100%); }
+.car-stage.g-show-stage { width: 100%; height: min(62vh, 560px); min-height: 380px; }
+.g-show-head { position: absolute; left: 18px; top: 14px; pointer-events: none; display: grid; gap: 2px; } .g-show-head b { font-size: 22px; line-height: 1.1; } .g-show-head span { color: #b9c8ea; font-size: 13px; }
+.g-show-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: #0e1833; } .g-show-tools [data-full] { margin-left: auto; }
+.g-show > .credit { margin: 0; max-width: none; padding: 0 14px 12px; background: #0e1833; } .g-show:fullscreen { border: 0; border-radius: 0; margin: 0; display: flex; flex-direction: column; } .g-show:fullscreen .g-show-stage { flex: 1; height: auto; min-height: 0; }
+.car-stage { position: relative; } .car-stage canvas:focus-visible, .g-stage canvas:focus-visible { outline: 2px solid #7fb0ff; outline-offset: -2px; }
+.car-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 99px; background: #0b142ccc; color: #dbe6ff; font-size: 14px; white-space: nowrap; pointer-events: none; }
+.g-looks { margin-bottom: 16px; } .g-looks .livery-card { height: 100%; }
+.zones path { fill: var(--c); fill-opacity: 0; stroke: var(--c); stroke-opacity: 0; stroke-width: 10; stroke-linejoin: round; transition: fill-opacity .15s; } .zones g:hover path { fill-opacity: .28; stroke-opacity: .8; } .zones.heat path { fill: #ffb000; fill-opacity: var(--h); } .zones g.on path { fill: var(--c); fill-opacity: .5; stroke-opacity: 1; }
+.g-ghost { fill: none; stroke: #ffd27a; stroke-width: 9; stroke-dasharray: 34 22; }
+@media (max-width: 720px) { .car-stage.g-show-stage { height: 300px; min-height: 0; } .g-show-head b { font-size: 18px; } .g-show-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .g-show-tools .btn { flex: none; min-height: 40px; } .g-show-tools [data-full] { margin-left: 0; } }

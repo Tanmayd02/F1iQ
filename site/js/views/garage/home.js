@@ -5,6 +5,7 @@ import { allLiveries, TYPES } from "../../cars/liverymeta.js";
 import { CHAMPION_CARS } from "../../blueprint/champions.js";
 import { COMPONENTS, component } from "../../garage/components.js";
 import { loadPhotos, loadUpdates } from "../../garage/store.js";
+import { modelCredit, modelFor } from "../../garage/models.js";
 import { namesOf } from "../../garage/record.js";
 import { carCard, carHref, carName, dropBrokenPhotos, esc, fullName, garageNav, liveryPhoto, photoImg, shortGp, standardScheme } from "../../garage/ui.js";
 
@@ -31,7 +32,7 @@ export async function renderHome(app, { calendarOf, isCurrent }) {
       <div><div class="eyebrow">F1iQ Garage</div><h1>Every car has a story. Every part has a purpose.</h1>
         <p>Look inside the ${now} and ${carSeasons[1]} cars: their engines, their liveries, and every upgrade their teams declared.</p>
         <div class="controls"><a class="btn primary" href="#/garage/cars">See the cars</a><a class="btn" href="${carHref(star, "blueprint")}">Take one apart</a></div></div>
-      <div class="g-hero-car"><div class="car-stage" id="car" title="Drag to spin"></div><p><a href="${carHref(star)}">${esc(fullName(star))}</a>${place(star) === 1 ? `, first in the ${now} championship` : ""}</p></div></div></section>
+      <div class="g-hero-car"><div class="car-stage" id="car" title="Drag to spin"></div><p><a href="${carHref(star)}">${esc(fullName(star))}</a>${place(star) === 1 ? `, first in the ${now} championship` : ""}</p><p class="credit">${modelCredit(modelFor(star))}</p></div></div></section>
     <div class="g-counts">${count(CARS.length, "cars in full detail")}${count(specials.length, "special and test liveries")}${count(total, "documented upgrades")}${count(COMPONENTS.length, "parts explained")}</div>
     <div class="g-doors">
       ${door("#/garage/cars", "Car Encyclopedia", "Technical sheets where every number says who published it.", icon.cars, "#3d7bff")}
@@ -45,5 +46,5 @@ export async function renderHome(app, { calendarOf, isCurrent }) {
       <div class="panel"><h2>Champions to look up</h2><div class="g-champs">${[2025, 2023, 2020, 2013, 2004, 1998, 1992, 1988, 1978, 1965].filter((y) => CHAMPION_CARS[y]).map((y) => `<a href="${y === 2025 ? carHref(findCar(2025, "mclaren")) : `#/garage/classic/${encodeURIComponent(CHAMPION_CARS[y])}`}"><b>${y}</b> ${esc(CHAMPION_CARS[y].replace(/ \(.*\)$/, ""))}</a>`).join("")}</div><a class="btn" href="#/garage/history">Every champion</a></div></div>
     <p class="note">Unofficial fan project, not affiliated with Formula 1 or any team. Drawings and 3D cars are illustrations by F1iQ. Photos are credited to their photographers.</p>`;
   dropBrokenPhotos(app);
-  import("../../carviewer.js").then(({ mountCar }) => { const box = app.querySelector("#car"); if (isCurrent() && box) mountCar(box, standardScheme(star)); }).catch(() => {});
+  import("../../carviewer.js").then(({ mountCar }) => { const box = app.querySelector("#car"); if (isCurrent() && box) mountCar(box, standardScheme(star), { car: star }); }).catch(() => {});
 }

@@ -11,6 +11,10 @@ import { sideArt, topArt, frontArt, shapeOf, extent, DEFS } from "../blueprint/d
 import { SPAN, sideFrame, placePins, zoomFrame, poster } from "../blueprint/sheet.js";
 import { RULES as REGS } from "../regs/regdata.js";
 import { classicHref } from "../garage/classics.js";
+import { drawingArt, loadDrawing } from "../garage/drawing.js";
+import { classicModel, classicTitles, modelCredit, modelFor } from "../garage/models.js";
+import { mountShowroom, showroomHtml } from "../garage/showroom.js";
+import { fullName, standardScheme } from "../garage/ui.js";
 import { garageNav } from "../garage/ui.js";
 
 const mm = (n) => `${n.toLocaleString("en-GB")} mm`;
@@ -23,8 +27,10 @@ export async function renderBlueprint(app, { id, latest, isCurrent }) {
   const era = id ? findEra(id) : ERAS[ERAS.length - 1];
   if (!era) throw new Error("404");
   const [history, list] = await Promise.all([load("history/index.json").catch(() => null), import("../blueprint/carlist.js").then((m) => m.CAR_LIST)]);
+  const sketch = era.id === "2026" ? await loadDrawing({ season: 2026, id: "" }) : null;
   if (!isCurrent()) return;
   const shape = shapeOf(era.id);
+  const blank = { ...shape, car: { season: 2026, id: "" } }; const fine = (view) => drawingArt(sketch, blank, view);
   const at = ERAS.indexOf(era); const prev = ERAS[at - 1]; const next = ERAS[at + 1];
   const seasons = seasonsOf(era, latest);
   const regSeason = era.id === "2026" ? 2026 : 2025;
@@ -47,14 +53,15 @@ export async function renderBlueprint(app, { id, latest, isCurrent }) {
       <div class="stage" id="stage"><svg id="side" role="img" aria-label="Side view of a typical ${yearsOf(era)} car"></svg><div id="pins"></div><button class="btn stage-back" id="stage-back" hidden>Whole car</button></div>
       <div class="rule-now" id="rule-now" aria-live="polite"></div>
       <div class="sheet-views">
-        <figure><svg viewBox="-1450 -1130 ${SPAN} 2260" role="img" aria-label="From above">${topArt(era.id)}</svg><figcaption>From above</figcaption></figure>
-        <figure><svg viewBox="-1130 -1400 2260 1630" role="img" aria-label="From the front">${frontArt(era.id)}
+        <figure><svg viewBox="-1450 -1130 ${SPAN} 2260" role="img" aria-label="From above">${sketch ? fine("top") : topArt(era.id)}</svg><figcaption>From above</figcaption></figure>
+        <figure><svg viewBox="-1130 -1400 2260 1630" role="img" aria-label="From the front">${sketch ? fine("front") : frontArt(era.id)}
           <g class="dim"><path d="M${-shape.width / 2} 40V130M${shape.width / 2} 40V130M${-shape.width / 2} 100H${shape.width / 2}"/></g></svg><figcaption>From the front · ${mm(shape.width)} wide</figcaption></figure>
       </div>
       <dl class="sheet-stats">${stats.map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
-      <p class="sheet-note">Drawn to scale by eye, following ${esc(shape.after.replace(/^the /, "the "))}. It isn't a team drawing, and the parts inside are placed roughly.</p>
+      <p class="sheet-note">${sketch ? `${modelCredit(sketch, "Lines traced from a fan-made 3D model").replace(/ and repainted.*$/, ".")} It isn't a team drawing.` : `Drawn to scale by eye, following ${esc(shape.after)}. It isn't a team drawing, and the parts inside are placed roughly.`}</p>
     </section>
 
+    <div id="era-3d"></div>
     <h2 class="era-h">The rules</h2>
     <div class="rule-grid" id="rules">${era.rules.map((r, i) => {
     const reg = regOf(r); const src = SOURCES[r.src || "history"];
@@ -75,7 +82,8 @@ export async function renderBlueprint(app, { id, latest, isCurrent }) {
   const strip = $("#era-strip"); const chip = strip.querySelector(".active");
   strip.scrollLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
 
-  drawStage($, era, shape);
+  drawStage($, era, shape, sketch && fine("side"));
+  eraShowroom($, era, isCurrent);
   const cars = garageCars(era, list, seasons);
   renderChampions($, { era, cars, seasons, champion, isCurrent });
   renderAllCars($, { era, cars, seasons });
@@ -90,7 +98,18 @@ export async function renderBlueprint(app, { id, latest, isCurrent }) {
 
 // ------------------------------------------------------------------ the drawing
 
-function drawStage($, era, shape) {
+/** Real cars of the era in 3D, where we have models: the 2026 grid and the cars of 2010. */
+function eraShowroom($, era, isCurrent) {
+  const list = era.id === "2026" ? carsOf(2026).map((c) => ({ name: fullName(c), href: `#/garage/car/2026/${c.id}`, what: { car: c, scheme: standardScheme(c) }, model: modelFor(c) }))
+    : era.from <= 2010 && era.to >= 2010 ? classicTitles.map((t) => ({ name: t, href: classicHref({ title: t }), what: { model: classicModel(t) }, model: classicModel(t) })).sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const box = $("#era-3d"); if (!list.length) return; let turn = 0;
+  box.innerHTML = `<h2 class="era-h">${era.id === "2026" ? "The 2026 cars in 3D" : "The cars of 2010 in 3D"}</h2><div class="chips g-filter" role="group" aria-label="Car">${list.map((c, i) => `<button class="chip" data-car3d="${i}">${esc(c.name)}</button>`).join("")}</div><div id="room"></div><p><a class="btn" id="room-link"></a></p>`;
+  const show = (i) => { const c = list[i]; const mine = turn += 1; box.querySelectorAll("[data-car3d]").forEach((b, k) => { b.classList.toggle("on", k === i); b.setAttribute("aria-pressed", String(k === i)); }); box.querySelector("#room").innerHTML = showroomHtml({ title: c.name, tag: "Drag to turn it, pinch to zoom", model: c.model }); const a = box.querySelector("#room-link"); a.href = c.href; a.textContent = `Everything about the ${c.name}`; mountShowroom(box.querySelector("#room"), { ...c.what, isCurrent: () => isCurrent() && mine === turn }); };
+  box.addEventListener("click", (e) => { const b = e.target.closest("[data-car3d]"); if (b) show(Number(b.dataset.car3d)); });
+  show(era.id === "2026" ? 0 : list.findIndex((c) => c.name === "Red Bull RB6"));
+}
+
+function drawStage($, era, shape, fine) {
   const stage = $("#stage"); const svg = $("#side"); const pins = $("#pins"); const now = $("#rule-now"); const rules = era.rules;
   let picked = 0; let zoomed = false; let ghost = ""; let view = null; let frame = 0;
   const small = () => stage.clientWidth < 640;
@@ -113,7 +132,7 @@ function drawStage($, era, shape) {
     const f = sideFrame(era.id, w); const k = f.k;
     const spots = placePins(rules, f, w);
     stage.style.height = `${f.height}px`;
-    svg.innerHTML = `<line x1="${f.box[0] - 4000}" x2="${f.box[0] + 12000}" y1="0" y2="0" class="ground"/>${sideArt(era.id)}${ghost ? sideArt(ghost, { ghost: true }) : ""}
+    svg.innerHTML = `<line x1="${f.box[0] - 4000}" x2="${f.box[0] + 12000}" y1="0" y2="0" class="ground"/>${fine || sideArt(era.id)}${ghost ? sideArt(ghost, { ghost: true }) : ""}
       <g class="dim"><path d="M0 30V${24 * k}M${shape.wheelbase} 30V${24 * k}M0 ${18 * k}H${shape.wheelbase}"/></g>
       <g class="leads">${spots.map((s, i) => `<g class="${i === picked ? "on" : ""}"><line x1="${s.mx}" y1="${s.my}" x2="${rules[i].at[0]}" y2="${-rules[i].at[1]}"/><circle cx="${rules[i].at[0]}" cy="${-rules[i].at[1]}" r="${(i === picked ? 6 : 3.5) * k * (zoomed ? 0.55 : 1)}"/></g>`).join("")}</g>`;
     pins.innerHTML = `${spots.map((s, i) => `<button class="pin ${i === picked ? "on" : ""}" data-i="${i}" style="left:${s.x}px;top:${s.y}px" aria-label="Rule ${i + 1}: ${esc(rules[i].title)}" aria-pressed="${i === picked}">${i + 1}</button>`).join("")}
