@@ -230,14 +230,14 @@ export const ERAS = [
     stats: { engine: "1.6 L V6 turbo hybrid", weight: "724 kg plus tyres" },
     rules: [
       rule("front-wing", [-690, 230], "Front wing", "Flaps that move", "They lie flat on marked straights to cut drag, and close for corners.", { reg: "moving-wings" }),
-      rule("rear-wing", [4200, 850], "Rear wing", "Opens for everyone", "Every driver can use it on every lap, however far ahead the next car is. DRS is gone.", { reg: "moving-wings" }),
+      rule("rear-wing", [3720, 800], "Rear wing", "Opens for everyone", "Every driver can use it on every lap, however far ahead the next car is. DRS is gone.", { reg: "moving-wings" }),
       rule("suspension", [3400, 355], "Size", "3,400 mm wheelbase, 1,900 mm wide", "200 mm shorter between the wheels and 100 mm narrower than before.", { reg: "size" }),
       rule("battery", [1500, 140], "Electric power", "Up to 350 kW", "Almost three times as strong as in 2025. A driver close behind another car gets extra: that is Overtake.", { reg: "electric-power" }),
       rule("engine", [2130, 400], "Engine", "No more MGU-H", "Still a 1.6-litre V6 turbo, but the motor on the turbo is gone.", { reg: "engine-type" }),
       rule("tank", [1500, 560], "Fuel", "Fully sustainable", "Made from things like waste, not fresh oil.", { reg: "fuel" }),
       rule("floor", [2100, 50], "Floor", "Less ground effect", "The big tunnels of 2022 are gone, so the cars don't need to run as low."),
       rule("body", [100, 560], "Minimum weight", "724 kg plus tyres", "Roughly 30 kg lighter than in 2025.", { reg: "weight" }),
-      rule("halo", [820, 925], "Halo", "Required", "It comes from a supplier the FIA has approved.", { reg: "halo" }),
+      rule("halo", [1010, 860], "Halo", "Required", "It comes from a supplier the FIA has approved.", { reg: "halo" }),
     ],
   },
 ];

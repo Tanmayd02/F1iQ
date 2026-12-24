@@ -28,7 +28,7 @@ const PACK = { title: "Free F1 2010 Pack", url: "https://sketchfab.com/3d-models
 const CARS_2010 = { "Virgin VR-01": "car01", "Toro Rosso STR5": "car02", "Sauber C29": "car03", "Renault R30": "car04", "Red Bull RB6": "car05", "Mercedes MGP W01": "car06", "McLaren MP4-25": "car07", "Hispania F110": "car08", "Force India VJM03": "car09", "Lotus T127": "car10", "Ferrari F10": "car11", "Williams FW32": "car12" };
 export const classicTitles = Object.keys(CARS_2010);
 /** The model of an older car, or null: { file, own, title, ... }. */
-export const classicModel = (title) => (CARS_2010[title] ? { file: `2010/${CARS_2010[title]}`, own: true, ...PACK } : null);
+export const classicModel = (title) => (CARS_2010[title] ? { file: `2010/${CARS_2010[title]}`, own: true, note: title === "Mercedes MGP W01" ? "This model comes without its engine cover, so you can see the engine." : "", ...PACK } : null);
 
 /** What a model's licence asks for: who made it, where, and that it was changed. what: "3D model" or "Drawn from the 3D model". */
 export function modelCredit(m, what = "3D model") {

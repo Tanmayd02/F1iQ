@@ -20,6 +20,7 @@ export function mountCar(box, scheme, { car = null, original = true, model = nul
     const mine = ++turn; let made = null;
     if (model) { try { made = await wholeCar(model); } catch { note.textContent = "This 3D car didn't load. Try again when you're online."; return; } }
     else if (car && modelFor(car)) { try { made = await detailedParts(car, colours, { original: own }); } catch { /* offline, or the file is missing: draw the simple car */ } }
+    if (made && mine === turn && !view.gone()) await view.prepare(Object.values(made.groups));
     if (mine !== turn || view.gone()) { made?.materials.forEach((m) => m.dispose()); return; }
     if (made) { clear(); view.car.add(...Object.values(made.groups)); current = () => made.materials.forEach((m) => m.dispose()); } else simple();
     note.remove(); view.shade.visible = true; view.wake(true);

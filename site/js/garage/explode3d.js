@@ -205,7 +205,7 @@ export function mountExploded(box, car, scheme, onPick = () => {}, { original = 
   }
   const forget = () => { view.car.clear(); for (const g of glow.values()) g.dispose(); glow.clear(); made?.materials.forEach((m) => m.dispose()); made = null; parts = null; };
   const build = async (colours, keep) => {
-    const mine = ++turn; const next = await allParts(car, colours, keep); if (mine !== turn || view.gone()) { next.materials.forEach((m) => m.dispose()); return; }
+    const mine = ++turn; const next = await allParts(car, colours, keep); if (mine === turn && !view.gone()) await view.prepare(Object.values(next.groups)); if (mine !== turn || view.gone()) { next.materials.forEach((m) => m.dispose()); return; }
     forget(); made = next; parts = Object.fromEntries(Object.keys(AWAY).map((id) => [id, next.groups[id]])); for (const [id, g] of Object.entries(parts)) { g.userData.id = id; view.car.add(g); }
     note.remove(); apply(); view.wake(true);
   };

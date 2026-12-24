@@ -9,7 +9,7 @@ export function showroomHtml({ title, tag = "", model = null, note = "" }) {
   return `<section class="g-show" aria-label="3D car"><div class="car-stage g-show-stage" data-stage></div>
     <div class="g-show-head"><b>${esc(title)}</b>${tag ? `<span>${esc(tag)}</span>` : ""}</div>
     <div class="g-show-tools" role="group" aria-label="Angle">${Object.entries(ANGLES).map(([k, [l]]) => `<button class="btn" data-angle="${k}">${l}</button>`).join("")}<button class="btn" data-full>Full screen</button></div>
-    <p class="credit">${model ? modelCredit(model) : "A simple 3D car by F1iQ in the season's shape. We have no detailed model of it."}${note ? ` ${note}` : ""}</p></section>`;
+    <p class="credit">${model ? modelCredit(model) : "A simple 3D car by F1iQ in the season's shape. We have no detailed model of it."}${model?.note ? ` ${model.note}` : ""}${note ? ` ${note}` : ""}</p></section>`;
 }
 
 /** Fills the showroom inside box. Resolves to the viewer, or null. what: { car } or { model }, plus scheme and original. */

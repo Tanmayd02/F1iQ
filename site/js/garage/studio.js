@@ -44,8 +44,8 @@ export function studio(box, { label = "3D car", yaw = 0.75, pitch = 0.24, dist =
   const sun = new THREE.DirectionalLight("#ffffff", 1.7); sun.position.set(3, 7, 2.5); sun.castShadow = true; sun.shadow.mapSize.setScalar(PHONE ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -3.6, right: 3.6, top: 3.6, bottom: -3.6, near: 1, far: 16 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012; sun.shadow.radius = 5; scene.add(sun);
   const own = [];
   if (floor) {
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(3.7, 72).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#16234a", roughness: 0.42, metalness: 0.25 })); ground.receiveShadow = true;
-    const ring = new THREE.Mesh(new THREE.RingGeometry(3.66, 3.7, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#3d7bff" })); ring.position.y = 0.003; own.push(ground, ring);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(3.06, 72).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#16234a", roughness: 0.42, metalness: 0.25 })); ground.receiveShadow = true;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(3.03, 3.06, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#3d7bff" })); ring.position.y = 0.003; own.push(ground, ring);
   }
   const shade = contactShadow(); own.push(shade); scene.add(...own);
   const car = new THREE.Group(); scene.add(car);
@@ -91,5 +91,7 @@ export function studio(box, { label = "3D car", yaw = 0.75, pitch = 0.24, dist =
   const near = new IntersectionObserver(([e]) => { shown = e.isIntersecting; if (shown) wake(); }, { rootMargin: "120px" }); near.observe(box);
   let gone = false; const stop = () => { if (gone) return; gone = true; shown = false; cancelAnimationFrame(request); sized.disconnect(); near.disconnect(); own.forEach((m) => { m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); }); sun.dispose(); env.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); };
   cleanup.push(stop); wake(true);
-  return { THREE, car, scene, view, canvas, shade, wake, stop, zoom, gone: () => gone, look: (to) => { view.spin = false; view.goal = { ...start, ...to }; const turn = Math.PI * 2; view.goal.yaw += Math.round((view.yaw - view.goal.yaw) / turn) * turn; wake(); } };
+  /** Gets the shaders ready in the background where the browser can, so the first picture doesn't freeze the page. */
+  const prepare = async (groups) => { if (!renderer.extensions.has("KHR_parallel_shader_compile")) return undefined; const g = new THREE.Group(); const back = groups.map((o) => [o, o.parent]); g.add(...groups); const done = renderer.compileAsync(g, camera, scene).catch(() => {}); return Promise.race([done, new Promise((r) => { setTimeout(r, 4000); })]).then(() => { for (const [o, p] of back) { o.removeFromParent(); p?.add(o); } }); };
+  return { THREE, car, scene, view, prepare, canvas, shade, wake, stop, zoom, gone: () => gone, look: (to) => { view.spin = false; view.goal = { ...start, ...to }; const turn = Math.PI * 2; view.goal.yaw += Math.round((view.yaw - view.goal.yaw) / turn) * turn; wake(); } };
 }

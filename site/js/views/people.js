@@ -269,7 +269,7 @@ export async function renderTeam(app, { id, isCurrent }) {
           <td class="num">${r.wins}</td><td class="num">${num(r.champ_points)}</td><td class="num">${r.champ_position ? `P${r.champ_position}` : "–"}</td></tr>`).join("")}</tbody></table></div></div>
     </div>`;
   mountCar(app.querySelector("#car"), scheme, { car: newest });
-  if (t.seasons.some((r) => r.champ_position)) {
+  if (app.querySelector("#career") && t.seasons.some((r) => r.champ_position)) {
     const seasonsOf = t.seasons.filter((r) => r.champ_position).map((r) => r.season);
     const draw = () => lineChart(app.querySelector("#career"), [{
       name: t.name, color: chartColor(scheme), dots: t.seasons.length <= 40, width: 2.5,
