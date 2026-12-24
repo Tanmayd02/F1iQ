@@ -25,9 +25,16 @@ export const sourceLinks = (ids) => ids.filter((id) => SOURCES[id]).map((id) => 
 export const trust = (status, label = TRUST[status][0]) => `<span class="trust ${status}" title="${esc(TRUST[status][1])}">${esc(label)}</span>`;
 export const trustLegend = (keys = Object.keys(TRUST)) => `<ul class="fact-legend">${keys.map((k) => `<li>${trust(k)} ${esc(TRUST[k][1])}</li>`).join("")}</ul>`;
 
-export const standardScheme = (car) => car.scheme || livery(car.team);
-/** The team's paint layout in another livery's colours. */
-export const schemeFor = (car, special) => (special?.scheme ? { ...standardScheme(car), extra: undefined, rules: livery(car.team).rules, ...special.scheme } : standardScheme(car));
+// liveries.js holds the 2026 paint. These three teams looked different in 2025.
+const PAINT_2025 = {
+  mclaren: { base: "#ff8000", second: "#1d1d21", accent: "#ff8000", rules: [{ part: "body", z: [2.35, 3], c: "second" }, { part: "body", y: [0, 0.3], c: "second" }, { part: "pod", y: [0, 0.36], c: "second" }, { part: "pod", z: [-3, -0.7], c: "second" }, { part: "body", z: [-3, -1.5], y: [0, 0.5], c: "second" }] },
+  "racing-bulls": { base: "#f4f5f7", second: "#1634cb", accent: "#e30613", rules: [{ part: "pod", y: [0, 0.4], c: "second" }, { part: "body", y: [0, 0.3], c: "second" }, { part: "pod", y: [0.4, 0.44], c: "accent" }, { part: "body", z: [2.4, 3], c: "second" }] },
+  "red-bull": { base: "#16213e", second: "#db0a40", accent: "#ffc906", extra: "#0f1830", rules: [{ part: "body", z: [2.45, 3], c: "accent" }, { part: "pod", z: [-0.2, 0.9], y: [0.28, 0.5], c: "second" }, { part: "body", z: [-1.3, -0.3], y: [0.55, 0.8], c: "second" }, { part: "body", y: [0, 0.26], c: "extra" }, { part: "pod", y: [0, 0.26], c: "extra" }] },
+};
+const teamPaint = (car) => (car.season === 2025 ? PAINT_2025[car.id] || { ...livery(car.team), parts: undefined } : livery(car.team));
+export const standardScheme = (car) => car.scheme || teamPaint(car);
+/** The team's paint layout in another livery's colours. The season's own extra colours don't carry over. */
+export const schemeFor = (car, special) => (special?.scheme ? { ...standardScheme(car), extra: special.scheme.second, parts: undefined, rules: teamPaint(car).rules, ...special.scheme } : standardScheme(car));
 export const swatch = (s) => (s ? `<span class="cg-swatch" aria-hidden="true"><i style="background:${s.base}"></i><i style="background:${s.second}"></i><i style="background:${s.accent}"></i></span>` : '<span class="cg-swatch unknown" aria-hidden="true"></span>');
 
 export const credit = (p) => `Photo: ${out(p.page, p.artist)}, ${p.licenseUrl ? out(p.licenseUrl, p.license) : esc(p.license)}, via Wikimedia Commons`;

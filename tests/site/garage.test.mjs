@@ -67,3 +67,11 @@ test("the historic collection knows its champions", () => {
   assert.ok(CLASSICS.length > 700); assert.deepEqual(titlesOf("McLaren MP4/4"), [1988]); assert.equal(makerFor(classic("McLaren MP4/4")), "Honda");
   for (const [year, title] of Object.entries(CHAMPION_CARS)) if (year < 2025) assert.ok(classic(title), `${year} ${title}`);
 });
+
+test("a season's own colours stay with that season's standard livery", async () => {
+  const { standardScheme, schemeFor } = await import("../../site/js/garage/ui.js");
+  const find = (season, id) => CARS.find((c) => c.season === season && c.id === id);
+  assert.notEqual(standardScheme(find(2025, "red-bull")).base, standardScheme(find(2026, "red-bull")).base);
+  assert.ok(!standardScheme(find(2025, "mclaren")).parts);
+  for (const c of CARS) for (const s of c.specials || []) if (s.scheme && !s.scheme.parts) assert.ok(!schemeFor(c, s).parts, `${c.chassis} ${s.title}`);
+});
