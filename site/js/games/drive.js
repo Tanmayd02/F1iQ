@@ -15,7 +15,7 @@ import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
-import { loadRealCars, realCar, loadClassicCars, classicCar } from "../scene3d/realcars.js";
+import { loadRealCars, realCar, loadClassicCars, classicCar, paintedCars, hasOwnTexture } from "../scene3d/realcars.js";
 import { currentSession, openSession, savedSession } from "./multiplayer.js";
 import { MAX_PLAYERS, SEND_EVERY, cleanCode, cleanGrid, cleanRules, followCar, followRival, makeGrid, packCar, packRival, unpackCar, unpackRival } from "./netplay.js";
 
@@ -182,7 +182,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     load(`${season}/${p}/track3d.json`).catch(() => null),
     load(`${season}/${p}/quali.json`).catch(() => null),
     carFactory(),
-    mobile ? null : loadRealCars(),
+    // Phones only fetch the three models with their own textures; the rest are painted from the shared bodies
+    mobile ? loadRealCars(undefined, ["ferrari", "haas", "cadillac"]) : loadRealCars(),
     !mobile && settings.era === "2010" ? loadClassicCars() : null,
   ]);
   let classicTemplates = classicStart;
@@ -249,12 +250,24 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const theme = circuitTheme(race);
   // Detailed car models on computers (not at Monaco, which stays as it was).
   // A car model of your own from the Garage still comes first.
+  // Every team in its 2026 livery: models with their own textures keep them, the rest are painted per pixel
+  const raceTeams = [...new Set(Object.values(race.drivers || {}).map((d) => d.team).filter(Boolean))];
+  const painted = theme ? await paintedCars(raceTeams.map((team) => {
+    const d = Object.values(race.drivers).find((x) => x.team === team);
+    return { team, scheme: livery(team, d?.color || "#888") };
+  })).catch(() => new Map()) : new Map();
   const carFor = (code, compound, opts, isPlayer) => {
     const own = makeCar(scheme(code), compound, opts, isPlayer);
     if (own.userData.custom || !theme) return own;
-    if (settings.era === "2010" && classicTemplates) return classicCar(classicTemplates, race.drivers?.[code]?.team || "");
-    if (!realTemplates) return own;
-    return realCar(realTemplates, race.drivers?.[code]?.team || "", scheme(code));
+    const team = race.drivers?.[code]?.team || "";
+    let car = null;
+    if (settings.era === "2010" && classicTemplates) car = classicCar(classicTemplates, team);
+    else if (painted.has(team) && !hasOwnTexture(team)) car = painted.get(team).clone(true);
+    else if (realTemplates && (hasOwnTexture(team) || !mobile)) car = realCar(realTemplates, team, scheme(code));
+    if (!car) return own;
+    // On phones only your own car casts a shadow, which keeps the frame rate up
+    if (mobile && !isPlayer) car.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+    return car;
   };
   const ultra = !!theme && !mobile && settings.gfx !== "high";
   const trees = buildTrees(points, terrain.heightAt, Math.round((mobile ? 550 : ultra ? 3600 : 1800) * Math.min(2.2, Math.max(1, theme?.treeMul || 1))), { classic: !theme });

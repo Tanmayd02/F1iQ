@@ -1,17 +1,18 @@
 // Team paint schemes for the 3D cars: each team's current colours, placed where
-// the real car has them. No sponsor logos or team badges are drawn.
+// the real car has them. Sponsor names (plain lettering) are added in scene3d/decals.js.
 
 // Each scheme: base, second and accent colours, and optional paint rules
 // ({ part: "body" | "pod", z: [from, to], y: [from, to], c: colour }) that place
 // the colours the way the team's current car is painted. z runs from the rear
 // (-2.3) to the nose tip (2.8), y from the floor (0.1) to the airbox (1.0).
 const SCHEMES = [
-  [/mclaren/i, { base: "#ff8000", second: "#1d1d21", accent: "#ff8000", rules: [
+  // 2026 MCL40: papaya with anthracite, more papaya on the engine cover and front wing, dark green airbox
+  [/mclaren/i, { base: "#ff8000", second: "#1d1d21", accent: "#ff8000", extra: "#0f3b2e", parts: { frontWing: "#ff8000", rearWing: "#1d1d21" }, rules: [
+    { part: "body", z: [-0.45, 0.35], y: [0.86, 1.2], c: "extra" },
     { part: "body", z: [2.35, 3], c: "second" },
     { part: "body", y: [0, 0.3], c: "second" },
     { part: "pod", y: [0, 0.36], c: "second" },
-    { part: "pod", z: [-3, -0.7], c: "second" },
-    { part: "body", z: [-3, -1.5], y: [0, 0.5], c: "second" },
+    { part: "pod", z: [-3, -0.7], y: [0, 0.45], c: "second" },
   ] }],
   [/ferrari/i, { base: "#e1000f", second: "#141414", accent: "#ffffff", rules: [
     { part: "body", y: [0, 0.24], c: "second" },
@@ -20,20 +21,25 @@ const SCHEMES = [
     { part: "pod", y: [0, 0.24], c: "second" },
     { part: "body", z: [2.5, 3], c: "accent" },
   ] }],
-  [/racing bulls|rb f1|alphatauri|toro rosso|visa/i, { base: "#f4f5f7", second: "#1634cb", accent: "#e30613", rules: [
+  // 2026 VCARB 03: white and Visa blue, with more bare carbon low down
+  [/racing bulls|rb f1|alphatauri|toro rosso|visa/i, { base: "#f4f5f7", second: "#1634cb", accent: "#e30613", extra: "#1b1c20", parts: { frontWing: "#1634cb", rearWing: "#1b1c20" }, rules: [
+    { part: "body", y: [0, 0.18], c: "extra" },
+    { part: "pod", y: [0, 0.18], c: "extra" },
     { part: "pod", y: [0, 0.4], c: "second" },
     { part: "body", y: [0, 0.3], c: "second" },
     { part: "pod", y: [0.4, 0.44], c: "accent" },
     { part: "body", z: [2.4, 3], c: "second" },
   ] }],
-  [/red bull/i, { base: "#16213e", second: "#db0a40", accent: "#ffc906", extra: "#0f1830", rules: [
+  // 2026 RB22: glossy blue and black (no longer matte navy), red and yellow accents
+  [/red bull/i, { base: "#1c2d6b", second: "#db0a40", accent: "#ffc906", extra: "#0b0d14", parts: { frontWing: "#0b0d14", rearWing: "#0b0d14", halo: "#0b0d14" }, rules: [
     { part: "body", z: [2.45, 3], c: "accent" },
     { part: "pod", z: [-0.2, 0.9], y: [0.28, 0.5], c: "second" },
     { part: "body", z: [-1.3, -0.3], y: [0.55, 0.8], c: "second" },
     { part: "body", y: [0, 0.26], c: "extra" },
     { part: "pod", y: [0, 0.26], c: "extra" },
   ] }],
-  [/mercedes/i, { base: "#c4c9cf", second: "#0e0e10", accent: "#00d7b6", rules: [
+  // 2026 W17: silver and black like the W16, Petronas teal
+  [/mercedes/i, { base: "#c4c9cf", second: "#0e0e10", accent: "#00d7b6", parts: { rearWing: "#0e0e10" }, rules: [
     { part: "body", z: [0.42, 0.6], c: "accent" },
     { part: "body", z: [0.6, 3], c: "second" },
     { part: "pod", z: [0.25, 3], c: "second" },
@@ -41,13 +47,15 @@ const SCHEMES = [
     { part: "body", y: [0, 0.22], c: "second" },
     { part: "pod", y: [0, 0.22], c: "second" },
   ] }],
-  [/williams/i, { base: "#0a1e5c", second: "#00a0e9", accent: "#ffffff", rules: [
+  // 2026 FW48: dark blue with Atlassian blue
+  [/williams/i, { base: "#0a1e5c", second: "#00a0e9", accent: "#ffffff", parts: { rearWing: "#0a1e5c" }, rules: [
     { part: "pod", y: [0, 0.34], c: "second" },
     { part: "body", y: [0, 0.27], c: "second" },
     { part: "pod", y: [0.34, 0.37], c: "accent" },
     { part: "body", z: [2.4, 3], c: "second" },
   ] }],
-  [/aston martin|racing point|force india/i, { base: "#00665e", second: "#0b2a25", accent: "#cedc00", rules: [
+  // 2026 AMR26: racing green with lime
+  [/aston martin|racing point|force india/i, { base: "#00665e", second: "#0b2a25", accent: "#cedc00", parts: { rearWing: "#0b2a25" }, rules: [
     { part: "pod", y: [0.44, 0.49], c: "accent" },
     { part: "body", z: [-1.6, 0.3], y: [0.66, 0.72], c: "accent" },
     { part: "body", y: [0, 0.24], c: "second" },
@@ -72,7 +80,8 @@ const SCHEMES = [
     { part: "body", z: [2.3, 3], c: "second" },
     { part: "body", z: [-1.2, 0.2], y: [0.6, 0.66], c: "second" },
   ] }],
-  [/alpine|renault/i, { base: "#0b3b8f", second: "#071e4a", accent: "#ff7ad9", rules: [
+  // 2026 A526: blue and BWT pink, similar to 2025
+  [/alpine|renault/i, { base: "#0b3b8f", second: "#071e4a", accent: "#ff7ad9", parts: { rearWing: "#071e4a" }, rules: [
     { part: "pod", y: [0.3, 1], c: "accent" },
     { part: "body", z: [-3, -0.6], y: [0.4, 1], c: "accent" },
     { part: "body", y: [0, 0.26], c: "second" },

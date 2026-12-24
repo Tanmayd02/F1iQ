@@ -6,6 +6,8 @@
 // come without paint, so they are painted here in the team colours. Teams with
 // no model of their own drive the Red Bull body painted in their colours.
 import * as THREE from "../../vendor/three.min.js";
+import { detailedParts } from "../garage/realmodel.js";
+import { addDecals } from "./decals.js";
 
 const CAR_LENGTH = 5.6;
 
@@ -55,17 +57,54 @@ function normalise(root) {
 }
 
 let loading = null;
-/** Loads every model once. Resolves to { ferrari, haas, ... } templates, or null. */
-export function loadRealCars(base = "assets/cars/") {
+/** Loads the models once (all of them, or only the keys given). Resolves to { ferrari, haas, ... } templates, or null. */
+export function loadRealCars(base = "assets/cars/", only = null) {
   if (loading) return loading;
   const loader = new THREE.GLTFLoader();
   const one = (file) => new Promise((resolve, reject) => loader.load(`${base}${file}.glb`, (g) => resolve(normalise(g.scene)), undefined, reject));
-  loading = Promise.all(Object.entries(MODELS).map(async ([k, m]) => [k, await one(m.file).catch((e) => { console.warn(m.file, e); return null; })]))
-    .then((list) => {
-      const out = Object.fromEntries(list.filter(([, t]) => t));
-      return out[FALLBACK] ? out : null;
+  const list = Object.entries(MODELS).filter(([k]) => !only || only.includes(k));
+  loading = Promise.all(list.map(async ([k, m]) => [k, await one(m.file).catch((e) => { console.warn(m.file, e); return null; })]))
+    .then((got) => {
+      const out = Object.fromEntries(got.filter(([, t]) => t));
+      return Object.keys(out).length ? out : null;
     });
   return loading;
+}
+
+// ------------------------------------------------------------ painted liveries
+// Teams whose model has its livery in its own textures keep it. Every other team
+// (Red Bull and Aston Martin, whose files have no paint, Audi, and the teams with
+// no model) is painted by the Garage's livery rules: each team's colours placed
+// where the real 2026 car has them, per pixel, on the shared model bodies.
+const TEXTURED = ["ferrari", "haas", "cadillac"];
+const GARAGE_ID = [[/ferrari/i, "ferrari"], [/haas/i, "haas"], [/cadillac/i, "cadillac"], [/racing bulls|rb f1|visa/i, "racing-bulls"], [/red bull/i, "red-bull"], [/aston/i, "aston-martin"], [/audi|sauber|kick/i, "audi"]];
+const garageId = (team) => (GARAGE_ID.find(([re]) => re.test(team || ""))?.[1]) || String(team || "team").toLowerCase().replace(/[^a-z]+/g, "-");
+export const hasOwnTexture = (team) => TEXTURED.includes(modelFor(team));
+
+/** Builds one painted car per team that needs painting. Resolves to Map(team -> template). */
+export async function paintedCars(teams) {
+  const out = new Map();
+  await Promise.all(teams.map(async ({ team, scheme }) => {
+    if (hasOwnTexture(team)) return;
+    try {
+      const made = await detailedParts({ season: 2026, id: garageId(team) }, scheme);
+      if (!made) return;
+      const body = new THREE.Group();
+      for (const g of Object.values(made.groups)) body.add(g);
+      // The Garage's frame has the front axle at z = 1.78 and the ground at y = 0: centre it like the other models
+      const box = new THREE.Box3().setFromObject(body);
+      const mid = box.getCenter(new THREE.Vector3());
+      body.position.set(-mid.x, -box.min.y, -mid.z);
+      const holder = new THREE.Group();
+      holder.add(body);
+      const k = CAR_LENGTH / Math.max(0.001, box.max.z - box.min.z);
+      holder.scale.setScalar(k);
+      holder.userData.real = true;
+      addDecals(holder, team);
+      out.set(team, holder);
+    } catch (e) { console.warn("Livery for", team, e); }
+  }));
+  return out;
 }
 
 const paintCache = new Map();
