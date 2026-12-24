@@ -355,7 +355,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       want = p.clone().addScaledVector(forward, -7.6).add(new THREE.Vector3(0, 2.1, 0));
       look = p.clone().addScaledVector(forward, 14).add(new THREE.Vector3(0, 0.9, 0));
     } else if (cameraMode === "onboard") {
-      want = p.clone().addScaledVector(forward, 0.05).add(new THREE.Vector3(0, 1.15, 0));
+      want = p.clone().addScaledVector(forward, 0.05).add(new THREE.Vector3(0, car.detailed?.visible ? 1.32 : 1.15, 0));
       look = p.clone().addScaledVector(forward, 30).add(new THREE.Vector3(0, 0.6, 0));
     } else if (cameraMode === "heli") {
       want = p.clone().addScaledVector(forward, -60).add(new THREE.Vector3(30, 70, 0));
