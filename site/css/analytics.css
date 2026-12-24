@@ -145,3 +145,4 @@ a.way:hover { border-color: var(--accent); background: var(--panel-2); } .way:fi
 @media (max-width: 760px) { .search-button { margin-left: auto; } .topbar .season-picker { margin-left: 0; } .search li a { grid-template-columns: 1fr auto; } .search .kind { display: none; } }
 @media (min-width: 641px) and (max-width: 1240px) { .standings .wide { display: none; } }
 @media (max-width: 640px) { .hero-row > .controls { display: flex; flex-wrap: nowrap; width: 100%; gap: 6px; } .hero-row > .controls select { flex: 1; min-width: 0; } .hero-row > .controls .btn { white-space: nowrap; padding-left: 8px; padding-right: 8px; } }
+@media (max-width: 640px) { .view3d .tower3d { top: 58px; } }

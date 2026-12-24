@@ -10,7 +10,9 @@ import { wikiPhotos, photoCredit } from "../../wiki.js";
 import { eraOf, yearsOf } from "../../blueprint/eras.js";
 import { DEFS, extent, shapeOf, sideArt } from "../../blueprint/draw.js";
 import { CLASSICS, classic, classicHref, cleanTitle, eraFor, makerFor, spanOf, titlesOf } from "../../garage/classics.js";
-import { FRAMES, art, carShape } from "../../garage/carshape.js";
+import { drawingGhost, loadDrawing, anyArt } from "../../garage/drawing.js";
+import { modelCredit } from "../../garage/models.js";
+import { FRAMES, carShape } from "../../garage/carshape.js";
 import { COMPONENTS, CONCEPTS, component } from "../../garage/components.js";
 import { SHEET, specSheet } from "../../garage/specs.js";
 import { countBy, loadUpdates, updatesOf } from "../../garage/store.js";
@@ -71,14 +73,15 @@ async function specs(box, a, b) {
 }
 
 const SIDE = FRAMES.side;
-const drawing = (t, ghost = null) => { const s = t.car ? carShape(t.car, standardScheme(t.car)) : t.era.id; return `<svg viewBox="${SIDE.join(" ")}" role="img" aria-label="Side view, ${esc(t.name)}">${DEFS}${t.car ? art(s, "side") : `<line x1="-6000" x2="9000" y1="0" y2="0" class="ground"/>${sideArt(s)}`}${ghost ? sideArt(ghost.car ? carShape(ghost.car, standardScheme(ghost.car)) : ghost.era.id, { ghost: true }) : ""}</svg>`; };
-async function design(box, a, b) {
+const drawing = (t, ghost = null, d = null, under = null) => { const s = t.car ? carShape(t.car, standardScheme(t.car)) : t.era.id; return `<svg viewBox="${SIDE.join(" ")}" role="img" aria-label="Side view, ${esc(t.name)}">${DEFS}${t.car ? anyArt(d, s, "side") : `<line x1="-6000" x2="9000" y1="0" y2="0" class="ground"/>${sideArt(s)}`}${ghost && under ? drawingGhost(under, "side") : ghost ? sideArt(ghost.car ? carShape(ghost.car, standardScheme(ghost.car)) : ghost.era.id, { ghost: true }) : ""}</svg>`; };
+async function design(box, a, b, { isCurrent }) {
+  const [da, db] = await Promise.all([a, b].map((t) => (t.car ? loadDrawing(t.car) : null))); if (!isCurrent()) return; const lines = new Map([[a, da], [b, db]]); const credits = [...new Map([da, db].filter(Boolean).map((d) => [d.file, d])).values()];
   const L = (t) => { const e = extent(t.era.id); return Math.round((e.back - e.front) / 10) / 100; }; const w = (t) => t.old?.wheelbase || shapeOf(t.era.id).wheelbase; const sameEra = a.era === b.era;
   box.innerHTML = `<div class="sheet g-sheet g-over"><div class="sheet-bar"><b>${sameEra ? "Both cars, same scale" : "Same scale: the dashed outline is the other car"}</b><label class="g-check"><input type="checkbox" id="ghost"${sameEra ? "" : " checked"}> Lay one over the other</label></div><div id="pics"></div>
-      <p class="sheet-note">${trust("drawn")} ${a.car && b.car ? "Each season's cars share an outline. Rods, wing mounts and sidepods follow what each team described." : "Older cars are drawn as a typical car of their rule era, not the exact car."}</p></div>
-    ${a.car && b.car ? `<div class="g-sides" style="margin-top:16px">${[a, b].map((t) => `<div class="sheet g-sheet"><div class="sheet-bar"><b>${esc(t.car.chassis)} from the front</b></div><svg viewBox="${FRAMES.front.join(" ")}" role="img" aria-label="Front view">${DEFS}${art(carShape(t.car, standardScheme(t.car)), "front")}</svg></div>`).join("")}</div>` : ""}
+      <p class="sheet-note">${trust("drawn")} ${a.car && b.car ? da || db ? "Yellow rods follow what each team described." : "Each season's cars share an outline. Rods, wing mounts and sidepods follow what each team described." : "Older cars are drawn as a typical car of their rule era, not the exact car."} ${credits.map((d) => modelCredit(d, "Lines traced from a fan-made 3D model")).join(" ")}</p></div>
+    ${a.car && b.car ? `<div class="g-sides" style="margin-top:16px">${[a, b].map((t) => `<div class="sheet g-sheet"><div class="sheet-bar"><b>${esc(t.car.chassis)} from the front</b></div><svg viewBox="${FRAMES.front.join(" ")}" role="img" aria-label="Front view">${DEFS}${anyArt(lines.get(t), carShape(t.car, standardScheme(t.car)), "front")}</svg></div>`).join("")}</div>` : ""}
     <div style="margin-top:16px">${table(a, b, [["Drawn length", (t) => `about ${L(t).toFixed(1)} m`], ["Wheelbase", (t) => `${w(t).toLocaleString("en-GB")} mm${t.old?.wheelbase ? "" : t.car ? " (most the rules allow)" : " (typical for the era)"}`], ["Front suspension", (t) => (t.car ? { push: "Push-rod", pull: "Pull-rod" }[t.car.front] || "Not published" : "Not listed")], ["Liveries on file", (t) => (t.car ? `<a href="${carHref(t.car, "liveries")}">${liveriesOf(t.car).length}</a>` : "Season livery only")], ["Rule era", (t) => `<a href="#/blueprint/${t.era.id}">${yearsOf(t.era)}: ${esc(t.era.name)}</a>`]].map(([l, f]) => `<tr><th scope="row">${l}</th><td>${f(a)}</td><td>${f(b)}</td></tr>`).join(""))}</div>`;
-  const draw = () => { const on = box.querySelector("#ghost").checked; box.querySelector("#pics").innerHTML = on ? drawing(a, b) : drawing(a) + drawing(b); }; box.querySelector("#ghost").addEventListener("change", draw); draw();
+  const draw = () => { const on = box.querySelector("#ghost").checked; box.querySelector("#pics").innerHTML = on ? drawing(a, b, da, db) : drawing(a, null, da) + drawing(b, null, db); }; box.querySelector("#ghost").addEventListener("change", draw); draw();
 }
 
 async function results(box, a, b, { isCurrent }) {

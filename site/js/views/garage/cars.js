@@ -8,6 +8,9 @@ import { eraOf } from "../../blueprint/eras.js";
 import { mountBlueprint, ownLines } from "../../garage/blueprintview.js";
 import { COMPONENTS, REASONS, component } from "../../garage/components.js";
 import { mountEngine, powerSplit } from "../../garage/engineview.js";
+import { modelFor } from "../../garage/models.js";
+import { HELMET_NOTE } from "../../garage/ui.js";
+import { mountShowroom, showroomHtml } from "../../garage/showroom.js";
 import { completeness, specSheet } from "../../garage/specs.js";
 import { countBy, galleryOf, loadPhotos, loadUpdates, phases, updatesOf } from "../../garage/store.js";
 import { namesOf, record } from "../../garage/record.js";
@@ -90,11 +93,18 @@ export async function renderCarPage(app, { car, tab, extra, calendarOf, isCurren
   ({ overview, specs, engine, blueprint, liveries, evolution, results, gallery: photos, sources })[tab](box, { car, data, gallery, mine, all, calendar, names, standing, drivers, extra, isCurrent });
 }
 
-function overview(box, { car, mine, names, standing, gallery }) {
+async function helmets(box, car, drivers, isCurrent) {
+  if (!drivers.length) return; const mod = await import("../../garage/helmetview.js").catch(() => null); if (!mod || !isCurrent()) return;
+  box.querySelectorAll("[data-helmet]").forEach((el) => { const d = drivers[Number(el.dataset.helmet)]; mod.mountHelmet(el, { scheme: standardScheme(car), number: d.number, name: d.name }); });
+}
+
+function overview(box, { car, mine, names, standing, gallery, drivers, isCurrent }) {
   const n = completeness(car); const special = liveriesOf(car).slice(1); const parts = Object.entries(countBy(mine, "part")).sort((a, b) => b[1] - a[1]).slice(0, 5); const first = mine.filter((u) => u.round > 1); const top = Object.entries(countBy(first, "round")).sort((a, b) => b[1] - a[1])[0];
   const key = specSheet(car).flatMap((g) => g.rows); const row = (k) => key.find((r) => r.key === k);
   const stat = (l, v) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`;
-  box.innerHTML = `${standing ? `<div class="grid cols-4 stats-2">${stat("Championship", `P${standing.standing_position}`)}${stat("Points", num(standing.total_points))}${stat("Wins", standing.wins)}${stat("Podiums", standing.podiums)}</div>` : ""}
+  box.innerHTML = `${showroomHtml({ title: `${car.season} ${fullName(car)}`, tag: "Drag to turn it, pinch to zoom", model: modelFor(car) })}
+    ${drivers.length ? `<div class="g-helmets">${drivers.map((d, i) => `<a class="g-helmet" href="#/drivers/${car.season}/${d.code}" style="--c:${standardScheme(car).base}"><span class="g-helmet-stage" data-helmet="${i}"></span><span><b>${esc(d.name)}</b><small>${d.number ? `Number ${esc(String(d.number))}` : esc(d.code || "")}</small></span></a>`).join("")}</div><p class="credit" style="max-width:none">${HELMET_NOTE}</p>` : ""}
+    ${standing ? `<div class="grid cols-4 stats-2">${stat("Championship", `P${standing.standing_position}`)}${stat("Points", num(standing.total_points))}${stat("Wins", standing.wins)}${stat("Podiums", standing.podiums)}</div>` : ""}
     <div class="grid cols-2" style="margin-top:16px">
       <div class="panel"><h2>At a glance</h2><dl class="g-dl">${["model", "maker", "front", "rear", "gearbox", "calipers", "wheelbase", "weight", "fuel"].map(row).map((r) => `<div><dt>${r.label === "Front" || r.label === "Rear" ? `${r.label} suspension` : r.label === "Calipers" ? "Brake calipers" : r.label === "Model" ? "Power unit" : esc(r.label)}</dt><dd>${r.value ? `${esc(r.value)} ${trust(r.status)}` : trust("unknown")}</dd></div>`).join("")}</dl>
         <div class="g-fill">${bar(n.known, n.total)}<span>${n.known} of ${n.total} facts known, ${n.own} of them about this car alone</span></div><a class="btn" href="${carHref(car, "specs")}">Full technical sheet</a></div>
@@ -106,6 +116,8 @@ function overview(box, { car, mine, names, standing, gallery }) {
       <a class="g-tile" href="${carHref(car, "evolution")}"><b>${mine.length} upgrades</b><span>${parts.length ? `Mostly the ${parts.slice(0, 2).map(([p]) => component(p)?.name.toLowerCase()).join(" and ")}` : "None declared"}</span><em>See what changed</em></a></div>
     ${galleryOf(gallery, car).length ? `<h2 class="g-h">Photos</h2><div class="g-rail">${galleryOf(gallery, car).filter((_, i, a) => i % Math.max(1, Math.floor(a.length / 6)) === 0).slice(0, 6).map((p) => `<a class="g-shot" href="${carHref(car, "gallery")}">${photoImg(p, 500, "", `${car.chassis} at the ${names[p.round]}`)}<b>${esc(shortGp(names[p.round]))}</b><span>${esc(p.artist)}, ${esc(p.license)}</span></a>`).join("")}</div>` : ""}`;
   dropBrokenPhotos(box);
+  mountShowroom(box, { car, scheme: standardScheme(car), isCurrent });
+  helmets(box, car, drivers, isCurrent);
 }
 
 function specs(box, { car }) {
@@ -132,26 +144,27 @@ function blueprint(box, { car, mine, calendar, extra, isCurrent }) {
   const looks = liveriesOf(car).filter((l) => l.type === "standard" || l.special?.scheme);
   box.innerHTML = `<div class="g-bar-row"><label class="cf-inline">Painted as <select id="paint">${looks.map((l, i) => `<option value="${i}">${esc(l.title)}</option>`).join("")}</select></label><a class="btn" href="#/blueprint/${eraOf(car.season).id}">Rules for this era</a></div><div id="bp"></div>`;
   const view = mountBlueprint(box.querySelector("#bp"), car, { updates: mine, calendar, isCurrent, part: extra });
-  box.querySelector("#paint").addEventListener("change", (e) => view.setScheme(schemeFor(car, looks[Number(e.target.value)].special)));
+  box.querySelector("#paint").addEventListener("change", (e) => { const l = looks[Number(e.target.value)]; view.setScheme(schemeFor(car, l.special), { original: l.type === "standard" }); });
 }
 
 function liveries(box, { car, gallery, names, calendar, extra, isCurrent }) {
   const list = liveriesOf(car); let picked = list.find((l) => l.title === extra) || list[0]; let viewer = null; const ran = (l) => roundsWorn(l, calendar.length);
-  box.innerHTML = `<div class="g-livery-top"><div id="look"></div><div class="panel g-livery-side"><div class="car-stage" id="car" title="Drag to spin"></div><p class="note" id="paint-note"></p></div></div>
-    <div class="livery-grid" id="list" style="margin-top:16px">${list.map((l, i) => { const p = liveryPhoto(l, gallery, names); return `<button class="livery-card" data-i="${i}">${p ? photoImg(p, 500, "livery-thumb") : '<span class="livery-thumb none">No free photo yet</span>'}${swatch(l.special && !l.special.scheme ? null : schemeFor(car, l.special))}<b>${esc(l.title)}</b><span class="muted">${esc(l.gp || l.when || "Most of the season")}</span></button>`; }).join("")}</div>`;
+  box.innerHTML = `<div id="room">${showroomHtml({ title: picked.title, tag: fullName(car), model: modelFor(car), note: '<span id="paint-note"></span>' })}</div>
+    <div class="g-rail g-looks" id="list">${list.map((l, i) => { const p = liveryPhoto(l, gallery, names); return `<button class="livery-card" data-i="${i}">${p ? photoImg(p, 500, "livery-thumb") : '<span class="livery-thumb none">No free photo yet</span>'}${swatch(l.special && !l.special.scheme ? null : schemeFor(car, l.special))}<b>${esc(l.title)}</b><span class="muted">${esc(l.gp || l.when || "Most of the season")}</span></button>`; }).join("")}</div><div class="g-livery-top" id="look"></div>`;
   const draw = () => {
     const l = picked; const p = liveryPhoto(l, gallery, names); const i = list.indexOf(l); const s = schemeFor(car, l.special); const rounds = ran(l);
     box.querySelectorAll("[data-i]").forEach((b) => { const on = Number(b.dataset.i) === i; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
-    box.querySelector("#look").innerHTML = `<figure class="livery-photo">${p ? `<a href="${p.page}" target="_blank" rel="noopener">${photoImg(p, 1280)}</a><figcaption>${esc(p.caption || "")}${p.weekend ? ". From that race weekend, so the livery may still differ" : ""}<span class="credit">${credit(p)}</span></figcaption>` : `<figcaption>We found no freely licensed photo of this livery. ${SOURCES[l.src] ? out(SOURCES[l.src][1], "See it at our source") : ""}</figcaption>`}</figure>
-      <h2 class="g-h" style="margin-top:0">${esc(l.title)}</h2><p>${esc(l.text)}</p>
+    box.querySelector(".g-show-head b").textContent = l.title;
+    box.querySelector("#look").innerHTML = `<figure class="livery-photo">${p ? `<a href="${p.page}" target="_blank" rel="noopener">${photoImg(p, 1280)}</a><figcaption>${esc(p.caption || "")}${p.weekend ? ". From that race weekend, so the livery may still differ" : ""}<span class="credit">${credit(p)}</span></figcaption>` : `<figcaption>We found no freely licensed photo of this livery. ${SOURCES[l.src] ? out(SOURCES[l.src][1], "See it at our source") : ""}</figcaption>`}</figure><div class="panel">
+      <h2 style="margin-top:0">${esc(l.title)}</h2><p>${esc(l.text)}</p>
       <dl class="g-dl">${[["Type", TYPES[l.type][0]], ["Why", l.why], ["Looks back to", l.ref], ["Made with", l.partner], ["Special marks", l.marks], ["Ran at", rounds.length ? (rounds.length > 6 ? `${rounds.length} races, from ${shortGp(names[rounds[0]])} to ${shortGp(names[rounds.at(-1)])}` : rounds.map((r) => shortGp(names[r])).join(", ")) : l.gp || l.when]].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
-      <div class="controls">${l.type !== "standard" ? `<a class="btn" href="#/garage/liveries/compare/${encodeURIComponent(list[0].id)}/${encodeURIComponent(l.id)}">Compare with the season livery</a>` : ""}${SOURCES[l.src] ? `<span class="muted">Source: ${sourceLinks([l.src])}</span>` : ""}</div>`;
-    box.querySelector("#paint-note").textContent = l.special && !l.special.scheme ? "Our sources don't describe the colours, so the 3D car keeps the season livery." : "Simplified by F1iQ, without logos or artwork.";
-    dropBrokenPhotos(box.querySelector("#look")); viewer?.setScheme(s);
+      <div class="controls">${l.type !== "standard" ? `<a class="btn" href="#/garage/liveries/compare/${encodeURIComponent(list[0].id)}/${encodeURIComponent(l.id)}">Compare with the season livery</a>` : ""}${SOURCES[l.src] ? `<span class="muted">Source: ${sourceLinks([l.src])}</span>` : ""}</div></div>`;
+    box.querySelector("#paint-note").textContent = l.special && !l.special.scheme ? "Our sources don't describe the colours, so the 3D car keeps the season livery." : l.type === "standard" && modelFor(car)?.own && modelFor(car).textured ? "This is the model's own paint." : "Painted by F1iQ from the main colours, without logos or artwork.";
+    dropBrokenPhotos(box.querySelector("#look")); viewer?.setScheme(s, { original: l.type === "standard" });
   };
   box.querySelector("#list").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (!b) return; picked = list[Number(b.dataset.i)]; draw(); box.scrollIntoView({ behavior: "smooth", block: "start" }); });
   dropBrokenPhotos(box.querySelector("#list")); draw();
-  import("../../carviewer.js").then(({ mountCar }) => { const c = box.querySelector("#car"); if (isCurrent() && c) viewer = mountCar(c, schemeFor(car, picked.special)) || null; }).catch(() => {});
+  mountShowroom(box.querySelector("#room"), { car, scheme: schemeFor(car, picked.special), original: picked.type === "standard", isCurrent }).then((v) => { viewer = v; });
 }
 
 function evolution(box, { car, mine, all, calendar, names, extra }) {

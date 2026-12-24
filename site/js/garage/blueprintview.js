@@ -2,7 +2,9 @@
 import { eraOf } from "../blueprint/eras.js";
 import { DEFS, LINES } from "../blueprint/draw.js";
 import { COMPONENTS, CONCEPTS, REASONS, component } from "./components.js";
-import { FRAMES, VIEWS, art, carShape, centre, features, zoneArt, zones } from "./carshape.js";
+import { FRAMES, VIEWS, art, carShape, features, zones } from "./carshape.js";
+import { INSIDE, drawingArt, drawingZones, loadDrawing, pictureData, zoneOf } from "./drawing.js";
+import { modelCredit, modelFor } from "./models.js";
 import { specSheet } from "./specs.js";
 import { countBy } from "./store.js";
 import { namesOf } from "./record.js";
@@ -32,40 +34,42 @@ function clear(x, y, r, placed) {
   return [x, y];
 }
 
-export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme = standardScheme(car), part = "" }) {
+export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme = standardScheme(car), original = true, part = "" }) {
   const names = namesOf(calendar); const last = calendar.length; const sheet = specSheet(car); const concept = CONCEPTS[`${car.season}/${car.id}`] || [];
-  let view = "side"; let picked = component(part) ? part : ""; let round = last; let map = false; let shape = carShape(car, scheme); let model = null; let exploded = 0; let body = true; let alone = false;
+  let view = "side"; let picked = component(part) ? part : ""; let round = last; let map = false; let shape = carShape(car, scheme); let model = null; let exploded = 0; let body = true; let alone = false; let inside = false; let drawing = null; let paint = null; let keep = original;
+  const zonesNow = () => (drawing ? drawingZones(drawing, shape, view, inside) : Object.fromEntries(Object.entries(zones(shape, view)).map(([id, list]) => [id, zoneOf(list)])));
+  const under = (id) => INSIDE.includes(id);
   box.innerHTML = `
     <div class="sheet g-sheet">
       <div class="sheet-bar"><div class="toggle g-views" role="group" aria-label="View">${[...Object.entries(VIEWS), ["3d", "3D"]].map(([k, l]) => `<button data-view="${k}">${l}</button>`).join("")}</div>
-        <div class="g-tools"><button class="btn" data-map aria-pressed="false">Upgrade map</button><button class="btn" data-save>Download</button></div></div>
+        <div class="g-tools"><button class="btn" data-inside aria-pressed="false" hidden>See inside</button><button class="btn" data-map aria-pressed="false">Upgrade map</button><button class="btn" data-save>Download</button></div></div>
       <div class="g-split"><div class="g-stage-wrap">
         <div class="g-stage" id="g-stage"></div>
         <div class="g-3d-tools" hidden><label>Pull apart <input type="range" min="0" max="100" value="0" data-explode aria-label="Pull the car apart"></label><button class="btn" data-body aria-pressed="false">Hide bodywork</button><button class="btn" data-alone aria-pressed="false" disabled>Only this part</button></div>
         <div class="g-map-tools" hidden><label><span></span><input type="range" min="1" max="${last}" value="${last}" data-round aria-label="Up to which race"></label></div>
         <div class="g-parts" role="group" aria-label="Parts">${COMPONENTS.map((c) => `<button data-part-id="${c.id}" style="--c:${c.colour}"><i></i>${c.name}</button>`).join("")}</div>
       </div><aside class="g-panel" id="g-panel" aria-live="polite"></aside></div>
-      <p class="sheet-note">${trust("drawn")} Every ${car.season} car shares this outline, because teams keep their real drawings secret. True of the ${esc(car.chassis)}: ${esc(ownLines(car).map((l) => l[0].toLowerCase() + l.slice(1)).join("; "))}.</p>
+      <p class="sheet-note">${trust("drawn")} <span id="g-made">${modelFor(car) ? "" : `Every ${car.season} car shares this outline, because teams keep their real drawings secret.`}</span> True of the ${esc(car.chassis)}: ${esc(ownLines(car).map((l) => l[0].toLowerCase() + l.slice(1)).join("; "))}.</p>
     </div>`;
   const $ = (q) => box.querySelector(q); const stage = $("#g-stage"); const panel = $("#g-panel");
   const until = () => updates.filter((u) => u.round <= round);
 
   const draw2d = () => {
-    const z = zones(shape, view); const count = countBy(until(), "part"); const most = Math.max(1, ...Object.values(countBy(updates, "part")));
+    const z = zonesNow(); const count = countBy(until(), "part"); const most = Math.max(1, ...Object.values(countBy(updates, "part")));
     const f = FRAMES[view]; stage.style.aspectRatio = `${f[2]} / ${f[3]}`;
     const placed = [];
     const badge = f[2] > 3000 ? 95 : 62;
-    stage.innerHTML = `<svg viewBox="${f.join(" ")}" role="group" aria-label="${VIEWS[view]} view of the ${esc(car.chassis)}">${DEFS}${art(shape, view)}
+    stage.innerHTML = `<svg viewBox="${f.join(" ")}" role="group" aria-label="${VIEWS[view]} view of the ${esc(car.chassis)}">${DEFS}${drawing ? drawingArt(drawing, shape, view, { paint: paint?.[view], inside }) : art(shape, view)}
       <g class="zones${map ? " heat" : ""}">${Object.entries(z).map(([id, list]) => { const c = component(id); const n = count[id] || 0;
-        return `<g data-zone="${id}" class="${id === picked ? "on" : ""}" style="--c:${c.colour};--h:${map && n ? (0.25 + 0.55 * (n / most)).toFixed(2) : 0}"><title>${c.name}</title>${zoneArt(list)}</g>`; }).join("")}</g>
-      ${map ? `<g class="counts">${Object.entries(z).filter(([id]) => count[id]).map(([id, list]) => { const [x, y] = clear(...centre(list), badge, placed); return `<g><circle cx="${x}" cy="${-y}" r="${badge}"/><text x="${x}" y="${-y + badge * 0.38}" font-size="${badge * 1.15}">${count[id]}</text></g>`; }).join("")}</g>` : ""}</svg>`;
+        return `<g data-zone="${id}" class="${id === picked ? "on" : ""}" style="--c:${c.colour};--h:${map && n ? (0.25 + 0.55 * (n / most)).toFixed(2) : 0}"><title>${c.name}</title>${list.art}</g>`; }).join("")}</g>
+      ${map ? `<g class="counts">${Object.entries(z).filter(([id]) => count[id]).map(([id, list]) => { const [x, y] = clear(...list.at, badge, placed); return `<g><circle cx="${x}" cy="${y}" r="${badge}"/><text x="${x}" y="${y + badge * 0.38}" font-size="${badge * 1.15}">${count[id]}</text></g>`; }).join("")}</g>` : ""}</svg>`;
   };
   const draw3d = async () => {
     stage.style.aspectRatio = ""; stage.innerHTML = '<p class="g-hint">Loading the 3D car…</p>';
     let mountExploded; try { ({ mountExploded } = await import("./explode3d.js")); } catch { /* offline */ }
     if (!isCurrent() || view !== "3d") return;
     stage.innerHTML = '<p class="g-hint">Drag to turn. Tap a part to pick it.</p>';
-    model = mountExploded?.(stage, car, scheme, (id) => pick(id)) || null;
+    model = mountExploded?.(stage, car, scheme, (id) => pick(id), { original: keep }) || null;
     if (!model) { stage.innerHTML = '<p class="g-hint">3D needs WebGL, which this browser has switched off. The drawings still work.</p>'; return; }
     model.explode(exploded / 100); model.bodywork(body); model.select(picked || null); if (alone && picked) model.isolate(picked);
   };
@@ -73,7 +77,7 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
     if (view !== "3d" || !model) { model?.stop(); model = null; if (view === "3d") draw3d(); else draw2d(); }
     stage.classList.toggle("is-3d", view === "3d");
     box.querySelectorAll("[data-view]").forEach((b) => { const on = b.dataset.view === view; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
-    $(".g-3d-tools").hidden = view !== "3d"; $(".g-map-tools").hidden = !map || view === "3d"; $("[data-map]").hidden = view === "3d"; $("[data-save]").hidden = view === "3d";
+    $(".g-3d-tools").hidden = view !== "3d"; $(".g-map-tools").hidden = !map || view === "3d"; $("[data-map]").hidden = view === "3d"; $("[data-inside]").hidden = !drawing || (view !== "side" && view !== "top"); $("[data-inside]").classList.toggle("primary", inside); $("[data-inside]").setAttribute("aria-pressed", String(inside)); $("[data-save]").hidden = view === "3d";
     $("[data-map]").classList.toggle("primary", map); $("[data-map]").setAttribute("aria-pressed", String(map));
     $(".g-map-tools span").textContent = round === last ? `Upgrades over the whole season: ${updates.length}` : `Up to the ${names[round]}: ${until().length}`;
     const count = countBy(updates, "part");
@@ -106,17 +110,18 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
   };
   const pick = (id) => {
     picked = id; if (!id) alone = false;
-    if (id && view !== "3d" && !zones(shape, view)[id]) view = "side";
+    if (id && view !== "3d") { if (drawing && under(id)) { inside = true; if (view !== "top") view = "side"; } else if (drawing && inside) inside = false; if (!zonesNow()[id]) view = "side"; }
     draw(); if (view !== "3d") draw2d(); else { model?.select(picked || null); model?.isolate(alone && picked ? picked : null); }
     drawPanel();
   };
 
   box.addEventListener("click", (e) => {
     const t = (q) => e.target.closest(q); let b;
-    if ((b = t("[data-view]"))) { view = b.dataset.view; if (view === "3d") map = false; if (view !== "3d" && picked && !zones(shape, view)[picked]) { picked = ""; drawPanel(); } draw(); }
+    if ((b = t("[data-view]"))) { view = b.dataset.view; if (view === "3d") map = false; if (view !== "3d" && picked && !zonesNow()[picked]) { picked = ""; drawPanel(); } draw(); }
     else if ((b = t("[data-zone]"))) pick(b.dataset.zone === picked ? "" : b.dataset.zone);
     else if ((b = t("[data-part-id]"))) { const again = b.closest(".g-parts") && b.dataset.partId === picked; pick(again ? "" : b.dataset.partId); }
     else if (t("[data-clear]")) pick("");
+    else if (t("[data-inside]")) { inside = !inside; if (!inside && under(picked)) pick(""); else draw(); }
     else if (t("[data-map]")) { map = !map; draw(); }
     else if (t("[data-body]")) { body = !body; model?.bodywork(body); draw(); }
     else if (t("[data-alone]")) { alone = !alone; model?.isolate(alone ? picked : null); draw(); }
@@ -128,15 +133,25 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
   });
   onVoice(box, drawPanel);
   // Everything about the drawing on one sheet, to keep.
-  const save = () => {
+  const save = async () => {
+    let href = {}; if (drawing) { try { href = await pictureData(drawing); } catch { return; } }
     const at = { side: [150, 420], top: [150, 1950], front: [6250, 420], rear: [6250, 2350] };
     const label = (x, y, size, text, color = "#e6efff", weight = 400) => `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}">${esc(text)}</text>`;
     const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8900 4600" font-family="'Titillium Web', system-ui, sans-serif"><style>${LINES}.rod{fill:none;stroke:#ffd23f;stroke-width:30;stroke-linecap:round}.rod.thin{stroke-width:18}.act{fill:#ff5a3c}.rain{fill:#ff2020}.ground{stroke:#8fb0ea;stroke-width:8}</style>${DEFS}<rect width="8900" height="4600" fill="#0c2a5e"/>
       ${label(150, 260, 190, `${car.season} ${fullName(car)}`, "#fff", 900)}
-      ${Object.entries(at).map(([v, [x, y]]) => `<svg x="${x}" y="${y}" width="${FRAMES[v][2]}" height="${FRAMES[v][3]}" viewBox="${FRAMES[v].join(" ")}">${art(shape, v)}</svg>${label(x, y + FRAMES[v][3] + 90, 80, VIEWS[v], "#8fb0ea")}`).join("")}
-      ${ownLines(car).map((l, i) => label(6250, 3950 + i * 105, 72, l, "#ffd27a")).join("")}${label(150, 4500, 66, "Illustrative drawing by F1iQ on the season's shared outline. Not a team drawing. Unofficial fan project, not affiliated with Formula 1.", "#8fb0ea")}</svg>`;
+      ${Object.entries(at).map(([v, [x, y]]) => `<svg x="${x}" y="${y}" width="${FRAMES[v][2]}" height="${FRAMES[v][3]}" viewBox="${FRAMES[v].join(" ")}">${drawing ? drawingArt(drawing, shape, v, { paint: paint?.[v], href: href[v] }) : art(shape, v)}</svg>${label(x, y + FRAMES[v][3] + 90, 80, VIEWS[v], "#8fb0ea")}`).join("")}
+      ${ownLines(car).flatMap((l) => l.replace(/(.{1,62})(\s|$)/g, "$1\n").trim().split("\n")).map((l, i) => label(6250, 3930 + i * 95, 72, l, "#ffd27a")).join("")}${label(150, 4500, 66, `Illustrative drawing by F1iQ${drawing ? `, from the 3D model "${drawing.title}" by ${drawing.artist} (${drawing.url}), ${drawing.license}, changed` : " on the season's shared outline"}. Not a team drawing. Unofficial fan project, not affiliated with Formula 1.`, "#8fb0ea")}</svg>`;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })); a.download = `${car.chassis.replace(/\W+/g, "-")}-blueprint.svg`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
-  draw(); drawPanel();
-  return { setScheme: (s) => { scheme = s; shape = carShape(car, s); if (view === "3d") model?.setScheme(s); else draw2d(); } };
+  // The 3D code is only fetched for the paint once the lines are up, so the drawing appears first.
+  const repaint = async () => { const mine = scheme; paint = null; try { const { paintPicture } = await import("./realmodel.js"); if (mine !== scheme || !isCurrent()) return; paint = Object.fromEntries(Object.keys(VIEWS).map((v) => [v, paintPicture(scheme, v)])); if (view !== "3d") draw2d(); } catch { /* the flat colours stay */ } };
+  const ready = () => { draw(); drawPanel(); };
+  if (modelFor(car)) {
+    stage.style.aspectRatio = `${FRAMES.side[2]} / ${FRAMES.side[3]}`; stage.innerHTML = '<p class="g-hint">Loading the blueprint…</p>'; drawPanel();
+    loadDrawing(car).then((d) => {
+      if (!isCurrent()) return; drawing = d; if (under(picked)) inside = true;
+      $("#g-made").innerHTML = d ? `${modelCredit(d, "Lines traced from a fan-made 3D model")} The engine, battery and gearbox are our own rough sketch.` : "The detailed drawing didn't load, so this is the season's shared outline."; ready(); if (d) repaint();
+    });
+  } else ready();
+  return { setScheme: (s, { original: own = false } = {}) => { scheme = s; keep = own; shape = carShape(car, s); if (drawing) repaint(); if (view === "3d") model?.setScheme(s, { original: own }); else draw2d(); } };
 }

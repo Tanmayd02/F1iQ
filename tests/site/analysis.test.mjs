@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { alignLaps, gapTrace, miniSectors, rulerLap } from "../../site/js/analysis/laps.js";
 import { lineCrossings, passed, positionAt, stackTags } from "../../site/js/analysis/motion.js";
+import { pitPath } from "../../site/js/analysis/pitpath.js";
 import { quantile, qualiGap } from "../../site/js/analysis/stats.js";
 import { spreadLabels } from "../../site/js/charts.js";
 import { find } from "../../site/js/search.js";
@@ -69,4 +70,18 @@ test("search ignores accents and puts today's drivers first", () => {
   assert.equal(find(entries, "perez")[0].title, "Sergio Pérez");
   assert.equal(find(entries, "mex 2026")[0].title, "Mexico City Grand Prix 2026");
   assert.deepEqual(find(entries, "zzz"), []);
+});
+
+test("the pit lane is read from real stops, and ignores a stop where the feed lost the car", () => {
+  const points = Array.from({ length: 200 }, (_, i) => ({ x: i * 10, z: 0 }));
+  // Along the track at 50 m/s, then 400 m of pit lane 15 m to the side at 20 m/s, then back out.
+  const x = []; const y = []; let at = 0;
+  while (at < 1900) { const pit = at >= 800 && at < 1200; x.push(at * 10); y.push(pit ? -150 : 0); at += pit ? 20 : 50; }
+  const car = { t0: 0, x, y };
+  const replay = { step: 1, cars: { AAA: car, BBB: car, CCC: car }, lap_ends: { AAA: [20, 90], BBB: [20, 90], CCC: [20, 90] } };
+  const pits = ["AAA", "BBB", "CCC"].map((driver_code) => ({ driver_code, lap_number: 2, lane_duration: 22 }));
+  const lane = pitPath(replay, pits, points);
+  assert.ok(lane.every(([px, pz]) => px > 750 && px < 1250 && pz > 6 && pz <= 16));
+  assert.ok(lane.at(-1)[0] - lane[0][0] > 300);
+  assert.equal(pitPath(replay, [], points), null);
 });
