@@ -81,8 +81,61 @@ const GARAGE_ID = [[/ferrari/i, "ferrari"], [/haas/i, "haas"], [/cadillac/i, "ca
 const garageId = (team) => (GARAGE_ID.find(([re]) => re.test(team || ""))?.[1]) || String(team || "team").toLowerCase().replace(/[^a-z]+/g, "-");
 export const hasOwnTexture = (team) => TEXTURED.includes(modelFor(team));
 
+/**
+ * Joins every mesh under root that shares a material into one mesh, in root's frame.
+ * The painted cars come in 120-150 small pieces; twenty of them meant thousands of draw calls a frame.
+ */
+export function mergeByMaterial(root) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const byMat = new Map();
+  root.traverse((m) => {
+    if (!m.isMesh || !m.geometry?.attributes?.position || Array.isArray(m.material)) return;
+    if (!byMat.has(m.material)) byMat.set(m.material, []);
+    byMat.get(m.material).push(m);
+  });
+  const merged = [];
+  for (const [mat, list] of byMat) {
+    if (list.length < 2) continue;
+    const names = Object.keys(list[0].geometry.attributes).filter((n) => ["position", "normal", "uv"].includes(n) && list.every((m) => m.geometry.attributes[n]?.itemSize === list[0].geometry.attributes[n].itemSize));
+    if (!names.includes("position")) continue;
+    let verts = 0, idx = 0;
+    for (const m of list) { const g = m.geometry; verts += g.attributes.position.count; idx += g.index ? g.index.count : g.attributes.position.count; }
+    const out = Object.fromEntries(names.map((n) => [n, new Float32Array(verts * list[0].geometry.attributes[n].itemSize)]));
+    const index = verts > 65535 ? new Uint32Array(idx) : new Uint16Array(idx);
+    let vo = 0, io = 0;
+    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    for (const m of list) {
+      const g = m.geometry, mat4 = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      nm.getNormalMatrix(mat4);
+      const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mat4); out.position.set([v.x, v.y, v.z], (vo + i) * 3);
+        if (out.normal) { v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); out.normal.set([v.x, v.y, v.z], (vo + i) * 3); }
+        if (out.uv) out.uv.set([uv.getX(i), uv.getY(i)], (vo + i) * 2);
+      }
+      if (g.index) for (let i = 0; i < g.index.count; i++) index[io++] = g.index.getX(i) + vo;
+      else for (let i = 0; i < pos.count; i++) index[io++] = i + vo;
+      vo += pos.count;
+    }
+    const geo = new THREE.BufferGeometry();
+    for (const n of names) geo.setAttribute(n, new THREE.BufferAttribute(out[n], list[0].geometry.attributes[n].itemSize));
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    geo.computeBoundingSphere();
+    const one = new THREE.Mesh(geo, mat);
+    one.castShadow = list.some((m) => m.castShadow); one.receiveShadow = true; one.renderOrder = list[0].renderOrder;
+    for (const m of list) m.parent.remove(m);
+    merged.push(one);
+  }
+  // Drop the groups the pieces left empty
+  const prune = (o) => { for (const c of [...o.children]) { prune(c); if (!c.isMesh && !c.children.length) o.remove(c); } };
+  prune(root);
+  for (const m of merged) root.add(m);
+  return root;
+}
+
 /** Builds one painted car per team that needs painting. Resolves to Map(team -> template). */
-export async function paintedCars(teams, { sponsors = true } = {}) {
+export async function paintedCars(teams, { sponsors = true, light = false } = {}) {
   const out = new Map();
   await Promise.all(teams.map(async ({ team, scheme }) => {
     if (hasOwnTexture(team)) return;
@@ -101,6 +154,12 @@ export async function paintedCars(teams, { sponsors = true } = {}) {
       holder.scale.setScalar(k);
       holder.userData.real = true;
       if (sponsors) addDecals(holder, team);
+      // One mesh per material: the body in its own (paint) frame, the lettering in the holder's
+      mergeByMaterial(body);
+      // Phones: no clear-coat layer, which roughly halves the paint's shader cost
+      if (light) body.traverse((m) => { if (m.isMesh && m.material.clearcoat) { m.material.clearcoat = 0; m.material.needsUpdate = true; } });
+      const decals = holder.getObjectByName("decals");
+      if (decals) mergeByMaterial(decals);
       out.set(team, holder);
     } catch (e) { console.warn("Livery for", team, e); }
   }));
