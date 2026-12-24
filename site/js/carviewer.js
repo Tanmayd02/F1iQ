@@ -3,6 +3,7 @@
 import { buildCar, disposeCar } from "./scene3d/car.js";
 import { detailedParts, wholeCar } from "./garage/realmodel.js";
 import { modelFor } from "./garage/models.js";
+import { sponsorNames } from "./garage/lettering.js";
 import { studio, whenNear } from "./garage/studio.js";
 
 /**
@@ -20,6 +21,7 @@ export function mountCar(box, scheme, { car = null, original = true, model = nul
     const mine = ++turn; let made = null;
     if (model) { try { made = await wholeCar(model); } catch { note.textContent = "This 3D car didn't load. Try again when you're online."; return; } }
     else if (car && modelFor(car)) { try { made = await detailedParts(car, colours, { original: own }); } catch { /* offline, or the file is missing: draw the simple car */ } }
+    if (made && own && car && !model) made.groups.sponsors = sponsorNames(car, made.groups); // they belong to the standard livery only
     if (made && mine === turn && !view.gone()) await view.prepare(Object.values(made.groups));
     if (mine !== turn || view.gone()) { made?.materials.forEach((m) => m.dispose()); return; }
     if (made) { clear(); view.car.add(...Object.values(made.groups)); current = () => made.materials.forEach((m) => m.dispose()); } else simple();

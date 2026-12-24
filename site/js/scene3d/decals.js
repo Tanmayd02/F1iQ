@@ -77,7 +77,7 @@ const TEAM_DECALS = [
 export const decalsFor = (team) => TEAM_DECALS.find(([re]) => re.test(team || ""))?.[1] || [];
 
 const textures = new Map();
-function lettering(text, colour, bg) {
+export function lettering(text, colour, bg) {
   const key = `${text}|${colour}|${bg || ""}`;
   if (textures.has(key)) return textures.get(key);
   const c = document.createElement("canvas");
