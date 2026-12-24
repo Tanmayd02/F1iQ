@@ -12,13 +12,16 @@ const TYRE = /tyre|tire|tread|sidewall/i;
 
 
 const files = new Map();
+/** Phones have little memory, so they keep only the last few models. A model still on screen stays there. */
+const KEEP = globalThis.matchMedia?.("(pointer: coarse)").matches ? 3 : 8;
+const used = (key) => { const f = files.get(key); files.delete(key); files.set(key, f); while (files.size > KEEP) files.delete(files.keys().next().value); return f; };
 /** Loads a model once and keeps it, already split into parts. */
 export function loadModel(file) {
   if (!files.has(file)) {
     files.set(file, new Promise((resolve, reject) => new THREE.GLTFLoader().load(`assets/cars/${file}.glb`, resolve, undefined, reject))
       .then((g) => split(g.scene, MODELS[file])).catch((e) => { files.delete(file); throw e; }));
   }
-  return files.get(file);
+  return used(file);
 }
 
 /** Moves the model into our frame, using its tyres to find the axles and the ground. */
@@ -203,7 +206,7 @@ export async function detailedParts(car, scheme, { original = false } = {}) {
 /** A model shown whole, in its own paint, for cars that don't come apart. Same shape of result as detailedParts. */
 export async function wholeCar(info) {
   const key = info.file; if (!files.has(key)) files.set(key, new Promise((resolve, reject) => new THREE.GLTFLoader().load(`assets/cars/${key}.glb`, (g) => resolve(g.scene), undefined, reject)).catch((e) => { files.delete(key); throw e; }));
-  const root = (await files.get(key)).clone(true); const box = new THREE.Box3().setFromObject(root); const size = box.getSize(new THREE.Vector3()); const mid = box.getCenter(new THREE.Vector3()); const k = 4.95 / size.z;
+  const root = (await used(key)).clone(true); const box = new THREE.Box3().setFromObject(root); const size = box.getSize(new THREE.Vector3()); const mid = box.getCenter(new THREE.Vector3()); const k = 4.95 / size.z;
   root.position.sub(new THREE.Vector3(mid.x, box.min.y, mid.z)); const g = new THREE.Group(); g.add(root); g.scale.setScalar(k);
   root.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
   return { groups: { car: g }, materials: [], info };
