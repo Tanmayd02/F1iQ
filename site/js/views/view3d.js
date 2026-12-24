@@ -11,6 +11,8 @@ import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
 import { loadRealCars, realCar } from "../scene3d/realcars.js";
+import { pitPath } from "../analysis/pitpath.js";
+import { buildPitLane } from "../scene3d/pitlane.js";
 import { lineCrossings, passed, positionAt } from "../analysis/motion.js";
 
 export { buildCar };
@@ -86,6 +88,19 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   });
   grassMap.repeat.set(1, 1);
   let terrain; let trees;
+  /** Height of the road beside a point, blended between track points so cars don't step up and down. */
+  const roadAt = (idx, x, z) => {
+    const n = points.length;
+    const here = points[idx]; const next = points[(idx + 1) % n]; const prev = points[(idx - 1 + n) % n];
+    const along = (a, b) => ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1);
+    const forward = along(here, next);
+    const [a, b, f] = forward >= 0 ? [here, next, Math.min(1, forward)] : [prev, here, Math.max(0, Math.min(1, along(prev, here)))];
+    return a.y + (b.y - a.y) * f;
+  };
+
+  // Monaco's scene stays as it is.
+  const monaco = /monaco/i.test(race.name);
+  let pitLane = null;
   const buildScene = () => {
     if (trackGroup) scene.remove(trackGroup);
     if (terrain) scene.remove(terrain);
@@ -100,6 +115,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     scene.add(terrain.mesh);
     trees = buildTrees(points, terrain.heightAt, mobile ? 350 : 1100);
     scene.add(trees);
+    const lane = replay && !monaco ? (pitLane ||= pitPath(replay, race.sessions.race?.pits, points)) : null;
+    if (lane) trackGroup.add(buildPitLane(lane, (x, z) => roadAt(locate(x, z), x, z)));
     decorate(trackGroup, points, track.corners, { mobile, heightAt: terrain.heightAt });
   };
   buildScene();
@@ -148,7 +165,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   // Computers get the detailed car models from the race game once they have downloaded, for cars near the camera
   // only: from further away they look the same and would cost a lot of drawing. Monaco keeps its own look.
   let templates = null;
-  const wantsDetail = !mobile && race.slug !== "monaco_grand_prix" && !/monaco/i.test(race.name) && !navigator.connection?.saveData;
+  const wantsDetail = !mobile && !monaco && !navigator.connection?.saveData;
   const DETAIL_WITHIN = 90;
   const swapDetail = () => {
     if (!templates) return;
@@ -200,16 +217,6 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const crossings = replay ? Object.fromEntries(Object.keys(replay.cars).map((code) => [code, lineCrossings(replay.lap_ends[code])])) : {};
   const lapsDone = (code, time) => passed(crossings[code], time);
   const totalLaps = race.strategy?.laps || (replay ? Math.max(...Object.values(replay.lap_ends).map((l) => l.length)) : 0);
-
-  /** Height and slope of the road beside a point, blended between track points so cars don't step up and down. */
-  const roadAt = (idx, x, z) => {
-    const n = points.length;
-    const here = points[idx]; const next = points[(idx + 1) % n]; const prev = points[(idx - 1 + n) % n];
-    const along = (a, b) => ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1);
-    const forward = along(here, next);
-    const [a, b, f] = forward >= 0 ? [here, next, Math.min(1, forward)] : [prev, here, Math.max(0, Math.min(1, along(prev, here)))];
-    return a.y + (b.y - a.y) * f;
-  };
 
   const updateCars = (dt = 0) => {
     for (const car of cars) {
@@ -277,15 +284,18 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   };
 
   // Running order for the tower
+  const slots = Object.fromEntries((race.results.race || []).map((r) => [r.driver_code, r.grid_position || 99]));
+  const gridSlot = (code) => slots[code] ?? 99;
   const order = () => {
     if (mode === "race") {
+      const forming = t < (replay.race_start ?? replay.start) + 5; // nobody has gone anywhere yet: list them as they line up
       return cars.map((car) => {
         const laps = lapsDone(car.code, t);
         const fraction = car.trackIndex != null ? cumulative[car.trackIndex] / cumulative[cumulative.length - 1] : 0;
         const lastEnd = laps ? crossings[car.code][laps - 1] : null;
         const adj = lastEnd != null && t - lastEnd < 8 && fraction > 0.8 ? 0 : fraction;
         return { code: car.code, out: car.out, progress: laps >= totalLaps ? totalLaps + 1 - (lastEnd || 0) / 1e7 : laps + adj, laps };
-      }).sort((a, b) => (a.out - b.out) || (b.progress - a.progress));
+      }).sort((a, b) => (forming ? gridSlot(a.code) - gridSlot(b.code) : 0) || (a.out - b.out) || (b.progress - a.progress));
     }
     return cars.map((car) => ({ code: car.code, out: false, progress: car.tele.finished ? 1e6 - car.tele.lapTime : car.tele.d, tele: car.tele }))
       .sort((a, b) => b.progress - a.progress);
