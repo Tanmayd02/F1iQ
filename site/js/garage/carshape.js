@@ -67,7 +67,7 @@ export function rearArt(shape) {
 }
 
 /** The parts drawn for this car only, over the shared outline. */
-function own(shape, view) {
+export function own(shape, view) {
   const { car } = shape; const f = features(car);
   if (view === "front") {
     const y = shape.front.frontWing[1] + 95;
@@ -81,7 +81,7 @@ function own(shape, view) {
 const ART = { side: sideArt, top: topArt, front: frontArt, rear: rearArt };
 export const VIEWS = { side: "Side", top: "Top", front: "Front", rear: "Rear" };
 /** viewBox of each view: x, y, width, height in mm. */
-export const FRAMES = { side: [-1300, -1240, 5900, 1420], top: [-1300, -1120, 5900, 2240], front: [-1200, -1150, 2400, 1260], rear: [-1200, -1150, 2400, 1260] };
+export const FRAMES = { side: [-1300, -1240, 5900, 1420], top: [-1300, -1120, 5900, 2240], front: [-1200, -1250, 2400, 1360], rear: [-1200, -1250, 2400, 1360] };
 
 export const art = (shape, view) => `${view === "top" ? "" : '<line x1="-6000" x2="9000" y1="0" y2="0" class="ground"/>'}${ART[view](shape)}<g class="own">${own(shape, view)}</g>`;
 

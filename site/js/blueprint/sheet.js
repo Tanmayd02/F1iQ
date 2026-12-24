@@ -59,8 +59,8 @@ export function zoomFrame({ box: [x, y, w, h] }, [ax, ay]) {
 const safe = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const words = (t, max) => t.split(" ").reduce((lines, w) => { const last = lines[lines.length - 1]; if (`${last} ${w}`.length > max) lines.push(w); else lines[lines.length - 1] = last ? `${last} ${w}` : w; return lines; }, [""]);
 
-/** Everything on one sheet, as an SVG file. */
-export function poster(era) {
+/** Everything on one sheet, as an SVG file. art: { side, top, front, credit } to use instead of our own drawings. */
+export function poster(era, art = null) {
   const W = 6600; const s = shapeOf(era.id); const put = (x, y, size, t, color = "#e6efff", weight = 400, anchor = "start") => `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}" text-anchor="${anchor}">${safe(t)}</text>`;
   const place = (x, y, box, body) => `<svg x="${x}" y="${y}" width="${box[2]}" height="${box[3]}" viewBox="${box.join(" ")}">${body}</svg>`;
   const f = sideFrame(era.id, 1100); const spots = placePins(era.rules, f, 1100); const sideY = 560;
@@ -81,7 +81,7 @@ export function poster(era) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="'Titillium Web', system-ui, sans-serif"><style>${LINES}</style>${DEFS}
 <rect width="${W}" height="${H}" fill="#0c2a5e"/>${put(200, 270, 190, `${yearsOf(era)}: ${era.name}`, "#fff", 900)}${put(200, 420, 92, era.line, "#bcd2ff")}
-${place(350, sideY, f.box, `<line x1="-3000" x2="9000" y1="0" y2="0" stroke="#8fb0ea" stroke-width="8"/>${sideArt(era.id)}`)}${pins}${put(350 - f.box[0] + s.wheelbase / 2, sideY - f.box[1] + 110, 80, `Wheelbase ${s.wheelbase.toLocaleString("en-GB")} mm`, "#ffd27a", 700, "middle")}
-${`<g transform="translate(200 ${midY}) scale(.72)">${place(0, 0, [-1450, -1130, SPAN, 2260], topArt(era.id))}</g>`}${place(4300, midY - 60, [-1130, -1400, 2260, 1500], frontArt(era.id))}${put(5430, midY + 1530, 80, `${s.width.toLocaleString("en-GB")} mm wide`, "#ffd27a", 700, "middle")}
-${rows.join("")}${put(200, H - 90, 62, `Drawn by eye, following ${s.after}. Not a team drawing. Unofficial fan project, not affiliated with Formula 1.`, "#8fb0ea")}</svg>`;
+${place(350, sideY, f.box, `<line x1="-3000" x2="9000" y1="0" y2="0" stroke="#8fb0ea" stroke-width="8"/>${art?.side || sideArt(era.id)}`)}${pins}${put(350 - f.box[0] + s.wheelbase / 2, sideY - f.box[1] + 110, 80, `Wheelbase ${s.wheelbase.toLocaleString("en-GB")} mm`, "#ffd27a", 700, "middle")}
+${`<g transform="translate(200 ${midY}) scale(.72)">${place(0, 0, [-1450, -1130, SPAN, 2260], art?.top || topArt(era.id))}</g>`}${place(4300, midY - 60, [-1130, -1400, 2260, 1500], art?.front || frontArt(era.id))}${put(5430, midY + 1530, 80, `${s.width.toLocaleString("en-GB")} mm wide`, "#ffd27a", 700, "middle")}
+${rows.join("")}${put(200, H - 90, 62, `${art?.credit || `Drawn by eye, following ${s.after}`}. Not a team drawing. Unofficial fan project, not affiliated with Formula 1.`, "#8fb0ea")}</svg>`;
 }

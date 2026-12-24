@@ -74,3 +74,5 @@ export function carCard(car, { extra = "", photo = photoFor(car) } = {}) {
 export const carFrom = (text) => { const m = /^(\d{4})[/-](.+)$/.exec(text || ""); return m ? findCar(Number(m[1]), m[2]) : null; };
 export const shortGp = (name) => String(name || "").replace(" Grand Prix", "");
 export const bar = (value, max, color = "") => `<span class="g-bar" aria-hidden="true"><i style="width:${max ? Math.round((value / max) * 100) : 0}%${color ? `;background:${color}` : ""}"></i></span>`;
+
+export const HELMET_NOTE = "Helmets are F1iQ's own design in the team's colours, not the drivers' real artwork.";

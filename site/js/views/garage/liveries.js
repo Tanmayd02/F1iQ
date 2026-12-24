@@ -3,6 +3,7 @@ import { SOURCES, carSeasons, carsOf } from "../../cars/cardata.js";
 import { plain } from "../../cars/catalog.js";
 import { TYPES, allLiveries, findLivery, liveriesOf, liveryAt, roundsWorn } from "../../cars/liverymeta.js";
 import { loadPhotos } from "../../garage/store.js";
+import { modelCredit, modelFor } from "../../garage/models.js";
 import { namesOf } from "../../garage/record.js";
 import { carHref, carName, credit, dropBrokenPhotos, esc, fullName, garageNav, liveryPhoto, out, photoImg, schemeFor, shortGp, swatch } from "../../garage/ui.js";
 
@@ -57,7 +58,7 @@ function compare(app, { rest, photo, names, ranAt, calendarOf, isCurrent }) {
   const a = findLivery(rest[0]) || ferrari[0]; const b = findLivery(rest[1]) || (rest[0] ? liveriesOf(a.car).find((l) => l !== a && l.id !== a.id) || ferrari[1] : ferrari[1]);
   const go = (x, y) => { location.hash = `#/garage/liveries/compare/${encodeURIComponent(x.id)}/${encodeURIComponent(y.id)}`; };
   const picker = (side, l) => `<label class="cf"><span>${side ? "Second livery" : "First livery"}</span><select data-side="${side}">${carSeasons.flatMap(carsOf).map((c) => `<optgroup label="${c.season} ${esc(fullName(c))}">${liveriesOf(c).map((x) => `<option value="${esc(x.id)}"${x.id === l.id ? " selected" : ""}>${esc(x.title)}</option>`).join("")}</optgroup>`).join("")}</select></label>`;
-  const view = (l, i) => { const p = photo(l); return `<div class="panel g-side"><h2>${esc(l.title)}</h2><small class="muted">${l.car.season} ${esc(fullName(l.car))}</small><div class="car-stage" data-3d="${i}" title="Drag to spin"></div>${p ? `<figure class="livery-photo">${photoImg(p, 960)}<figcaption><span class="credit">${credit(p)}</span></figcaption></figure>` : '<p class="note">No free photo of this one yet.</p>'}</div>`; };
+  const view = (l, i) => { const p = photo(l); return `<div class="panel g-side"><h2>${esc(l.title)}</h2><small class="muted">${l.car.season} ${esc(fullName(l.car))}</small><div class="car-stage" data-3d="${i}" title="Drag to spin"></div>${modelFor(l.car) ? `<p class="credit">${modelCredit(modelFor(l.car))}</p>` : ""}${p ? `<figure class="livery-photo">${photoImg(p, 960)}<figcaption><span class="credit">${credit(p)}</span></figcaption></figure>` : '<p class="note">No free photo of this one yet.</p>'}</div>`; };
   const none = '<span class="muted">Not described by our sources</span>'; const cs = [a, b].map(colours); const sameCar = a.car === b.car;
   const ends = (l) => { const n = roundsWorn(l, calendarOf(l.car.season).length); const at = names[l.car.season]; return n.length ? [at[n[0]], at[n.at(-1)]] : [l.gp || l.when || "Before the season", "Never raced"]; };
   const row = (label, f) => { const v = [a, b].map(f); return v.some(Boolean) ? `<tr><th scope="row">${label}</th>${v.map((x) => `<td>${x ? x : none}</td>`).join("")}</tr>` : ""; };
@@ -69,7 +70,7 @@ function compare(app, { rest, photo, names, ranAt, calendarOf, isCurrent }) {
       <p class="note">${sameCar ? "Same car underneath: a livery changes how it looks, not how it's built. " : ""}<a href="${carHref(a.car, "evolution")}">Engineering changes are listed separately</a>.</p></div>`;
   app.querySelectorAll("[data-side]").forEach((s) => s.addEventListener("change", () => { const l = findLivery(s.value); if (s.dataset.side === "0") go(l, b); else go(a, l); }));
   app.querySelector("#swap").addEventListener("click", () => go(b, a)); dropBrokenPhotos(app);
-  import("../../carviewer.js").then(({ mountCar }) => { if (!isCurrent()) return; app.querySelectorAll("[data-3d]").forEach((box) => mountCar(box, schemeFor([a, b][box.dataset["3d"]].car, [a, b][box.dataset["3d"]].special))); }).catch(() => {});
+  import("../../carviewer.js").then(({ mountCar }) => { if (!isCurrent()) return; app.querySelectorAll("[data-3d]").forEach((box) => { const l = [a, b][box.dataset["3d"]]; mountCar(box, schemeFor(l.car, l.special), { car: l.car, original: l.type === "standard" }); }); }).catch(() => {});
 }
 
 function calendar(app, { rest, photo, calendarOf }) {
