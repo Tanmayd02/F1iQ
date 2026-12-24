@@ -253,7 +253,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
         if (lastEnd == null && t < raceStart + 10) fraction = 0;
       }
       // Lapped cars finish behind everyone on the lead lap, in the order they cross the line.
-      const progress = finished ? laps + 0.9999 - (lastEnd || 0) / 1e6 : laps + fraction;
+      const progress = finished ? laps - (lastEnd || 0) / 1e8 : laps + fraction;
       return { code, pos, laps, progress, out, finished };
     });
     if (t < raceStart) rows.sort((a, b) => (grid[a.code] || 99) - (grid[b.code] || 99));

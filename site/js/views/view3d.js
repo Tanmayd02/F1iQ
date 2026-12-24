@@ -297,7 +297,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         const fraction = car.trackIndex != null ? cumulative[car.trackIndex] / cumulative[cumulative.length - 1] : 0;
         const lastEnd = laps ? crossings[car.code][laps - 1] : null;
         const adj = lastEnd != null && t - lastEnd < 8 && fraction > 0.8 ? 0 : fraction;
-        return { code: car.code, out: car.out, progress: finish.finished(car.code, t) ? laps + 0.9999 - (lastEnd || 0) / 1e7 : laps + adj, laps };
+        return { code: car.code, out: car.out, progress: finish.finished(car.code, t) ? laps - (lastEnd || 0) / 1e8 : laps + adj, laps };
       }).sort((a, b) => (forming ? gridSlot(a.code) - gridSlot(b.code) : 0) || (a.out - b.out) || (b.progress - a.progress));
     }
     return cars.map((car) => ({ code: car.code, out: false, progress: car.tele.finished ? 1e6 - car.tele.lapTime : car.tele.d, tele: car.tele }))
