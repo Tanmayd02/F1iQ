@@ -136,9 +136,13 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
 
   const towerWidth = () => (view.width > 760 ? 270 : 0);
 
-  const draw = () => {
-    if (!view) return;
-    const { context: ctx, width, height } = view;
+  // The coloured track only changes with the drivers or the size, so it is drawn once and reused every frame.
+  const mapLayer = document.createElement("canvas");
+  const drawMap = () => {
+    mapLayer.width = canvas.width; mapLayer.height = canvas.height;
+    const ctx = mapLayer.getContext("2d");
+    const { width, height } = view;
+    ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     // Background
     const gradient = ctx.createLinearGradient(0, 0, width, height);
     gradient.addColorStop(0, "#111b38");
@@ -171,6 +175,13 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     ctx.font = "600 11px 'Titillium Web', system-ui";
     ctx.fillStyle = "rgba(255,255,255,.45)";
     for (const corner of quali.corners) { const [cx, cy] = project(corner.x, corner.y); ctx.fillText(corner.n, cx + 9, cy - 9); }
+
+  };
+
+  const draw = () => {
+    if (!view) return;
+    const { context: ctx, width, height } = view;
+    ctx.drawImage(mapLayer, 0, 0, width, height);
 
     // Cars
     const state = laps().map(({ code, lap: l }) => {
@@ -245,6 +256,7 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     const tw = towerWidth();
     const p = makeProjection(reference.x, reference.y, quali.rotation || 0, view.width - tw - 20, view.height - 60, 26);
     project = (x, y) => { const [px, py] = p(x, y); return [px, py + 50]; };
+    drawMap();
     draw();
     drawCharts();
   };
