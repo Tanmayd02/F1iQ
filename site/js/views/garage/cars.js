@@ -95,7 +95,7 @@ export async function renderCarPage(app, { car, tab, extra, calendarOf, isCurren
 
 async function helmets(box, car, drivers, isCurrent) {
   if (!drivers.length) return; const mod = await import("../../garage/helmetview.js").catch(() => null); if (!mod || !isCurrent()) return;
-  box.querySelectorAll("[data-helmet]").forEach((el) => { const d = drivers[Number(el.dataset.helmet)]; mod.mountHelmet(el, { scheme: standardScheme(car), number: d.number, name: d.name }); });
+  box.querySelectorAll("[data-helmet]").forEach((el) => { const d = drivers[Number(el.dataset.helmet)]; mod.whenNear(el, () => mod.mountHelmet(el, { scheme: standardScheme(car), number: d.number, name: d.name })); });
 }
 
 function overview(box, { car, mine, names, standing, gallery, drivers, isCurrent }) {
@@ -116,8 +116,8 @@ function overview(box, { car, mine, names, standing, gallery, drivers, isCurrent
       <a class="g-tile" href="${carHref(car, "evolution")}"><b>${mine.length} upgrades</b><span>${parts.length ? `Mostly the ${parts.slice(0, 2).map(([p]) => component(p)?.name.toLowerCase()).join(" and ")}` : "None declared"}</span><em>See what changed</em></a></div>
     ${galleryOf(gallery, car).length ? `<h2 class="g-h">Photos</h2><div class="g-rail">${galleryOf(gallery, car).filter((_, i, a) => i % Math.max(1, Math.floor(a.length / 6)) === 0).slice(0, 6).map((p) => `<a class="g-shot" href="${carHref(car, "gallery")}">${photoImg(p, 500, "", `${car.chassis} at the ${names[p.round]}`)}<b>${esc(shortGp(names[p.round]))}</b><span>${esc(p.artist)}, ${esc(p.license)}</span></a>`).join("")}</div>` : ""}`;
   dropBrokenPhotos(box);
-  mountShowroom(box, { car, scheme: standardScheme(car), isCurrent });
-  helmets(box, car, drivers, isCurrent);
+  // The car comes first: setting up three 3D views at once makes a phone stutter.
+  mountShowroom(box, { car, scheme: standardScheme(car), isCurrent }).then((v) => v?.ready).then(() => { if (isCurrent()) helmets(box, car, drivers, isCurrent); });
 }
 
 function specs(box, { car }) {
