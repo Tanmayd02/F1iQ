@@ -1,6 +1,7 @@
 import { load, esc } from "../data.js";
 import { cleanup, onResize } from "../lifecycle.js";
 import { canRecord, startRecording } from "../video.js";
+import { lineCrossings, passed, positionAt, stackTags } from "../analysis/motion.js";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
 
@@ -26,7 +27,7 @@ export function makeProjection(xs, ys, rotationDeg, width, height, padding = 30)
 }
 
 export function setupCanvas(canvas, height) {
-  const ratio = window.devicePixelRatio || 1;
+  const ratio = Math.min(window.devicePixelRatio || 1, 2); // sharper than this costs smoothness and can't be seen
   const width = canvas.parentElement.clientWidth;
   canvas.style.height = `${height}px`;
   canvas.width = width * ratio;
@@ -34,15 +35,6 @@ export function setupCanvas(canvas, height) {
   const context = canvas.getContext("2d");
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   return { context, width, height };
-}
-
-function carPosition(car, t, step) {
-  const index = (t - car.t0) / step;
-  if (index < 0 || index > car.x.length - 1) return null;
-  const i = Math.floor(index);
-  const f = index - i;
-  const j = Math.min(i + 1, car.x.length - 1);
-  return [car.x[i] + (car.x[j] - car.x[i]) * f, car.y[i] + (car.y[j] - car.y[i]) * f];
 }
 
 function nearestIndex(trackX, trackY, x, y) {
@@ -96,8 +88,8 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   let direction = 1;
   const firstEnd = leaderEnds.find((t) => t != null);
   if (firstEnd != null) {
-    const p0 = carPosition(replay.cars[leaderCode], firstEnd, replay.step);
-    const p1 = carPosition(replay.cars[leaderCode], firstEnd + 4, replay.step);
+    const p0 = positionAt(replay.cars[leaderCode], replay.step, firstEnd);
+    const p1 = positionAt(replay.cars[leaderCode], replay.step, firstEnd + 4);
     if (p0 && p1) {
       startIndex = nearestIndex(trackX, trackY, p0[0], p0[1]);
       const nextIndex = nearestIndex(trackX, trackY, p1[0], p1[1]);
@@ -124,6 +116,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
           <button class="btn primary" id="play">▶ Play</button>
           <label>Speed <select id="speed">${SPEEDS.map((s) => `<option value="${s}" ${s === speed ? "selected" : ""}>${s}×</option>`).join("")}</select></label>
           <button class="btn" id="to-start">Lights out</button>
+          <span class="zoom-pair"><button class="btn" id="zoom-out" aria-label="Zoom out">−</button><button class="btn" id="zoom-in" aria-label="Zoom in">+</button></span>
           <span id="lap" style="font-weight:700"></span>
           <span id="flag" class="flag-banner GREEN">GREEN</span>
           <span id="clock" class="muted"></span>
@@ -132,7 +125,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
         </div>
         <canvas id="canvas"></canvas>
         <input type="range" class="scrubber" id="scrub" min="${replay.start}" max="${replay.end}" step="1" value="${t}">
-        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Tap cars on the map or names in the order to follow them and see the gaps. Scroll or pinch to zoom into any corner, drag to move, double-click to reset. Record video saves what plays on the map (press it again to stop).</p>
+        <p class="note">Every car's real position from the F1 timing feed, sampled once a second. Tap cars on the map or names in the order to follow them and see the gaps. Pinch, hold Ctrl and scroll, or use + and − to zoom into any corner. Drag to move, double-click to reset. Record video saves what plays on the map (press it again to stop).</p>
       </div>
       <div class="panel"><h2>Order</h2><div id="duel" class="muted" style="margin-bottom:8px"></div><div class="leaderboard" id="board"></div></div>
     </div>`;
@@ -150,10 +143,13 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     zoom.dx = x - zoom.cx - (wx - zoom.cx) * k;
     zoom.dy = y - zoom.cy - (wy - zoom.cy) * k;
     if (k === 1) { zoom.dx = 0; zoom.dy = 0; }
-    lastBoard = 0;
+    // At full view a finger can still scroll the page past the map.
+    canvas.style.touchAction = zoom.k > 1 ? "none" : "pan-y";
     draw();
   };
   canvas.addEventListener("wheel", (e) => {
+    // Plain scrolling moves the page until you are zoomed in.
+    if (!e.ctrlKey && !e.metaKey && zoom.k === 1) return;
     e.preventDefault();
     const r = canvas.getBoundingClientRect();
     zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top);
@@ -193,15 +189,17 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   };
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
-  canvas.addEventListener("dblclick", () => { zoom.k = 1; zoom.dx = 0; zoom.dy = 0; draw(); });
-  canvas.style.touchAction = "none";
+  canvas.addEventListener("dblclick", () => { zoom.k = 1; zoom.dx = 0; zoom.dy = 0; canvas.style.touchAction = "pan-y"; draw(); });
+  canvas.style.touchAction = "pan-y";
+  target.querySelector("#zoom-in").addEventListener("click", () => zoomAt(1.6, view.width / 2, view.height / 2));
+  target.querySelector("#zoom-out").addEventListener("click", () => zoomAt(1 / 1.6, view.width / 2, view.height / 2));
   // Click a car on the map to follow it.
   const pickCar = (e) => {
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left; const y = e.clientY - r.top;
     let best = null; let bestD = 18 * 18;
     for (const code of codes) {
-      const pos = carPosition(replay.cars[code], t, replay.step);
+      const pos = positionAt(replay.cars[code], replay.step, t);
       if (!pos) continue;
       const [px, py] = project(pos[0], pos[1]);
       const d = (px - x) ** 2 + (py - y) ** 2;
@@ -209,7 +207,6 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     }
     if (!best) return;
     if (selected.has(best)) selected.delete(best); else selected.add(best);
-    lastBoard = 0;
     draw();
   };
   let view;
@@ -223,18 +220,14 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     draw();
   };
 
+  const crossings = Object.fromEntries(codes.map((code) => [code, lineCrossings(replay.lap_ends[code])]));
   const lapsCompleted = (code, time) => {
-    const ends = replay.lap_ends[code] || [];
-    let count = 0;
-    let last = null;
-    for (const end of ends) {
-      if (end != null && end <= time) { count += 1; last = end; }
-    }
-    return [count, last];
+    const count = passed(crossings[code], time);
+    return [count, count ? crossings[code][count - 1] : null];
   };
 
   const lastLapTime = (code, laps) => {
-    const ends = (replay.lap_ends[code] || []).filter((e) => e != null);
+    const ends = crossings[code];
     if (laps >= 2) return ends[laps - 1] - ends[laps - 2];
     return 90;
   };
@@ -243,7 +236,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     const redFlag = trackStatusAt(replay.events, t) === "RED";
     const rows = codes.map((code) => {
       const car = replay.cars[code];
-      const pos = carPosition(car, t, replay.step);
+      const pos = positionAt(car, replay.step, t);
       const [laps, lastEnd] = lapsCompleted(code, t);
       const lastSample = car.t0 + (car.x.length - 1) * replay.step;
       const finished = laps >= totalLaps;
@@ -274,12 +267,20 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
 
   const towerWidth = () => (view && view.width > 640 ? 170 : 0);
 
-  function draw() {
-    if (!view) return;
-    const { context: ctx, width, height } = view;
+  // The map itself only changes when it is resized or zoomed, so it is drawn once and reused.
+  let mapLayer = null; let mapKey = "";
+  function drawMap() {
+    const key = [view.width, view.height, zoom.k, zoom.dx, zoom.dy].join();
+    if (key === mapKey) return;
+    mapKey = key;
+    mapLayer ||= document.createElement("canvas");
+    mapLayer.width = canvas.width; mapLayer.height = canvas.height;
+    const ctx = mapLayer.getContext("2d");
+    const { width, height } = view;
+    ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     const background = ctx.createLinearGradient(0, 0, width, height);
-    background.addColorStop(0, "#15151e");
-    background.addColorStop(1, "#0b0b10");
+    background.addColorStop(0, "#111b38");
+    background.addColorStop(1, "#0a1022");
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, width, height);
     ctx.lineJoin = "round";
@@ -290,10 +291,10 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.closePath();
-    ctx.strokeStyle = "#2b2b36";
+    ctx.strokeStyle = "#26345c";
     ctx.lineWidth = 12;
     ctx.stroke();
-    ctx.strokeStyle = "#44445a";
+    ctx.strokeStyle = "#4a5d92";
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -302,18 +303,31 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     ctx.fillStyle = "#fff";
     ctx.fillRect(fx - 3, fy - 3, 6, 6);
 
-    ctx.font = "10px system-ui";
-    ctx.fillStyle = "#59617a";
+    ctx.font = "600 11px 'Titillium Web', system-ui";
+    ctx.fillStyle = "#8c9ac2";
     for (const corner of replay.corners) {
       const [cx, cy] = project(corner.x, corner.y);
       ctx.fillText(corner.n, cx + 8, cy - 8);
     }
 
-    const rows = standings();
+  }
+
+  // Cars move every frame. The order, gaps and flags are worked out five times a second, which is as fast as they can be read.
+  let rows = []; let status = "GREEN"; let lapText = "";
+  function draw(refresh = true) {
+    if (!view) return;
+    const { context: ctx, width, height } = view;
+    const nowMs = performance.now();
+    if (refresh || nowMs - lastBoard >= 200) { lastBoard = nowMs; updateBoard(); }
+    drawMap();
+    ctx.drawImage(mapLayer, 0, 0, width, height);
+    const tags = [];
     // Draw back-markers first so the leaders end up on top.
-    for (const row of [...rows].reverse()) {
-      if (!row.pos || row.out) continue;
-      const [px, py] = project(row.pos[0], row.pos[1]);
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i];
+      const pos = row.out ? null : positionAt(replay.cars[row.code], replay.step, t);
+      if (!pos) continue;
+      const [px, py] = project(pos[0], pos[1]);
       const isSelected = selected.has(row.code);
       ctx.beginPath();
       ctx.arc(px, py, isSelected ? 8 : 6, 0, Math.PI * 2);
@@ -323,36 +337,40 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
       ctx.strokeStyle = isSelected ? "#fff" : "#0d0f14";
       ctx.stroke();
       if (isSelected || selected.size === 0 || zoom.k >= 2) {
-        ctx.font = "bold 11px system-ui";
-        ctx.fillStyle = "#fff";
-        ctx.fillText(row.code, px + 10, py + 4);
+        tags.push({ code: row.code, x: px, y: py });
       }
     }
+    ctx.font = "700 12px 'Titillium Web', system-ui";
+    ctx.fillStyle = "#fff";
+    for (const tag of stackTags(tags.reverse())) ctx.fillText(tag.code, tag.x + 12, tag.y + 4 + tag.drop);
+    drawOverlay(ctx, width, rows, lapText, status);
+    scrub.value = t;
+  }
+
+  const lapEl = target.querySelector("#lap");
+  const flag = target.querySelector("#flag");
+  const clock = target.querySelector("#clock");
+  const scrub = target.querySelector("#scrub");
+  const board = target.querySelector("#board");
+  const duel = target.querySelector("#duel");
+  function updateBoard() {
+    rows = standings();
 
     const leader = rows[0];
     const lap = Math.min(totalLaps, (leader?.laps || 0) + 1);
-    const lapText = t < raceStart ? "Formation" : `Lap ${lap} / ${totalLaps}`;
-    target.querySelector("#lap").textContent = lapText;
-    const status = trackStatusAt(replay.events, t);
-    drawOverlay(ctx, width, rows, lapText, status);
-    const flag = target.querySelector("#flag");
+    lapText = t < raceStart ? "Formation" : `Lap ${lap} / ${totalLaps}`;
+    lapEl.textContent = lapText;
+    status = trackStatusAt(replay.events, t);
     flag.textContent = { GREEN: "GREEN", SC: "SAFETY CAR", VSC: "VIRTUAL SC", RED: "RED FLAG" }[status];
     flag.className = `flag-banner ${status}`;
     const elapsed = Math.max(0, t - raceStart);
-    target.querySelector("#clock").textContent = `${Math.floor(elapsed / 3600)}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(Math.floor(elapsed % 60)).padStart(2, "0")}`;
-    target.querySelector("#scrub").value = t;
-
-    const nowMs = performance.now();
-    if (playing && nowMs - lastBoard < 400) return;
-    lastBoard = nowMs;
-    const board = target.querySelector("#board");
+    clock.textContent = `${Math.floor(elapsed / 3600)}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(Math.floor(elapsed % 60)).padStart(2, "0")}`;
     board.innerHTML = rows.map((r, i) => `
       <div class="row ${r.out ? "out" : ""} ${selected.has(r.code) ? "sel" : ""}" data-code="${r.code}">
         <b>${i + 1}</b><span class="team-bar" style="background:${color(r.code)};margin:0"></span><b>${esc(r.code)}</b>
         <span class="gap">${esc(r.gapText)}</span><span></span></div>`).join("");
 
     const picked = rows.filter((r) => selected.has(r.code) && !r.out);
-    const duel = target.querySelector("#duel");
     if (picked.length >= 2) {
       const [first, ...others] = picked;
       duel.innerHTML = `<b style="color:${color(first.code)}">${first.code}</b> ahead of ${others.map((b) => `<b style="color:${color(b.code)}">${b.code}</b> by ${(b.gapSeconds - first.gapSeconds).toFixed(1)} s`).join(", ")}`;
@@ -401,7 +419,6 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     const code = row.dataset.code;
     if (selected.has(code)) selected.delete(code);
     else selected.add(code);
-    lastBoard = 0;
     draw();
   });
 
@@ -413,7 +430,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   playButton.addEventListener("click", () => setPlaying(!playing));
   target.querySelector("#speed").addEventListener("change", (e) => { speed = Number(e.target.value); });
   target.querySelector("#to-start").addEventListener("click", () => { t = raceStart - 5; draw(); });
-  target.querySelector("#scrub").addEventListener("input", (e) => { t = Number(e.target.value); draw(); });
+  scrub.addEventListener("input", (e) => { t = Number(e.target.value); draw(); });
   let stopRecording = null;
   const recordButton = target.querySelector("#record");
   const finishRecording = async () => {
@@ -434,12 +451,12 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   let frame;
   let previous = performance.now();
   const tick = (now) => {
-    const dt = (now - previous) / 1000;
+    const dt = Math.min(0.1, (now - previous) / 1000); // coming back to the tab doesn't jump ahead
     previous = now;
     if (playing) {
       t += dt * speed;
       if (t >= replay.end) { t = replay.end; setPlaying(false); finishRecording(); }
-      draw();
+      draw(false);
     }
     frame = requestAnimationFrame(tick);
   };

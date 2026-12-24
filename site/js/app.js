@@ -1,5 +1,6 @@
 import { load, esc } from "./data.js";
 import { hideTooltip } from "./charts.js";
+import { renderAnalysis } from "./views/analysis.js";
 import { renderSeason } from "./views/season.js";
 import { renderRace } from "./views/race.js";
 import { renderDrivers } from "./views/drivers.js";
@@ -15,6 +16,7 @@ import { renderBlueprint } from "./views/blueprint.js";
 import { eraOf, findEra } from "./blueprint/eras.js";
 import { findCar } from "./cars/cardata.js";
 import { runCleanup } from "./lifecycle.js";
+import { setupSearch } from "./search.js";
 
 const app = document.getElementById("app");
 const seasonSelect = document.getElementById("season-select");
@@ -33,7 +35,8 @@ function latestSeason() {
 
 function renderNav(season, view) {
   nav.innerHTML = [
-    ["season", `#/season/${season}`, "Season"],
+    ["season", `#/season/${season}`, "Home"],
+    ["analysis", `#/analysis/${season}`, "Analysis"],
     ["race", `#/race/${season}/${latestRound(season)}`, "Races"],
     ["drivers", `#/drivers/${season}`, "Drivers"],
     ["teams", `#/teams/${season}`, "Teams"],
@@ -101,6 +104,8 @@ async function route() {
       await renderBlueprint(app, { id: args[0], latest: latestSeason(), isCurrent });
     } else if (view === "rules") {
       renderRegs(app, { season, view: args[0], topic: args[1] });
+    } else if (view === "analysis") {
+      await renderAnalysis(app, { season, isCurrent });
     } else if (view === "whatif") {
       await renderWhatIf(app, { season, isCurrent });
     } else if (view === "h2h") {
@@ -142,9 +147,10 @@ async function start() {
       location.hash = `#/garage/${same || at < 0 ? `cars/${season}` : args.map((a, i) => (i === at ? season : a)).join("/")}`;
       return;
     }
-    location.hash = view === "blueprint" ? `#/blueprint/${eraOf(Number(season)).id}` : ["drivers", "teams", "rules", "compare"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
+    location.hash = view === "blueprint" ? `#/blueprint/${eraOf(Number(season)).id}` : ["drivers", "teams", "rules", "compare", "analysis"].includes(view) ? `#/${view}/${season}` : `#/season/${season}`;
   });
   document.getElementById("generated").textContent = `Updated ${new Date(index.generated_at).toLocaleString()}`;
+  setupSearch(document.getElementById("search"), { index, season: () => Number(seasonSelect.value) });
   window.addEventListener("hashchange", route);
   let resizeTimer;
   window.addEventListener("resize", () => {

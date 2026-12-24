@@ -73,3 +73,25 @@ def test_strategy_model_recovers_wear_and_pit_loss():
     assert model["pit_loss_s"] == 22.0
     assert model["actual_strategies"]["AAA"] == [{"compound": "MEDIUM", "laps": 15}, {"compound": "HARD", "laps": 15}]
     assert model["driver_base_s"]["BBB"] > model["driver_base_s"]["AAA"]
+
+
+def test_pit_crews_ignore_sprints_and_rank_by_the_middle_stop(monkeypatch):
+    tables = {
+        "fact_pit_stops": pd.DataFrame(
+            [
+                ("race", 1, "AAA", 2.4), ("race", 1, "BBB", 2.6), ("race", 2, "AAA", 31.0),
+                ("race", 1, "CCC", 3.0), ("race", 2, "CCC", None), ("sprint", 2, "CCC", 1.9),
+            ],
+            columns=["session_type", "round", "driver_code", "stop_duration"],
+        ),
+        "fact_race_results": pd.DataFrame(
+            [(r, c, t) for r in (1, 2) for c, t in (("AAA", "Red"), ("BBB", "Red"), ("CCC", "Blue"))],
+            columns=["round", "driver_code", "team_name"],
+        ),
+    }
+    monkeypatch.setattr(export, "read_gold", lambda season, name: tables[name])
+    crews = export.pit_crews(2026)
+    assert [(c["team"], c["stops"], c["median"], c["best"], c["slow"]) for c in crews] == [
+        ("Red", 3, 2.6, 2.4, 1),
+        ("Blue", 1, 3.0, 3.0, 0),
+    ]

@@ -181,6 +181,7 @@ def export_season(season: int) -> dict:
         "progression": {"rounds": rounds, "drivers": driver_series, "teams": team_series},
         "head_to_head": head_to_head(season),
         "driver_rounds": driver_rounds(season),
+        "pit_crews": pit_crews(season),
     }
     write_json(SITE_DATA / str(season) / "season.json", data)
     return {"season": season, "calendar": calendar}
@@ -198,12 +199,14 @@ def driver_rounds(season: int) -> dict[str, list[dict]]:
     pace = {}
     if not summary.empty:
         race_summary = summary[summary["session_type"] == "race"]
-        pace = race_summary.set_index(["round", "driver_code"])[["median_clean_lap_s", "top_speed_trap"]].to_dict("index")
+        pace = race_summary.set_index(["round", "driver_code"])[
+            ["median_clean_lap_s", "top_speed_trap", "consistency_s", "laps_led"]].to_dict("index")
     deg = {}
     if not stints.empty:
         race_stints = stints[(stints["session_type"] == "race") & stints["deg_s_per_lap"].notna() & (stints["laps"] >= 8)]
         deg = race_stints.groupby(["round", "driver_code"])["deg_s_per_lap"].median().to_dict()
     quali_time = quali.set_index(["round", "driver_code"])["best_s"].to_dict() if not quali.empty else {}
+    quali_parts = quali.set_index(["round", "driver_code"])[["q1_s", "q2_s", "q3_s"]].to_dict("index") if not quali.empty else {}
     sprint_points = sprints.groupby(["round", "driver_code"])["points"].sum().to_dict() if not sprints.empty else {}
     sprint_pos = sprints.set_index(["round", "driver_code"])["finish_position"].to_dict() if not sprints.empty else {}
     quali_pos = quali.set_index(["round", "driver_code"])["position"].to_dict() if not quali.empty else {}
@@ -224,12 +227,41 @@ def driver_rounds(season: int) -> dict[str, list[dict]]:
                 "sprint_finish": sprint_pos.get(key),
                 "sprint_points": sprint_points.get(key, 0.0),
                 "quali_s": quali_time.get(key),
+                **{part: quali_parts.get(key, {}).get(part) for part in ("q1_s", "q2_s", "q3_s")},
                 "pace_s": pace.get(key, {}).get("median_clean_lap_s"),
                 "speed_trap": pace.get(key, {}).get("top_speed_trap"),
                 "deg_s": round(float(deg[key]), 3) if key in deg else None,
+                "consistency_s": pace.get(key, {}).get("consistency_s"),
+                "laps_led": pace.get(key, {}).get("laps_led"),
             }
         )
     return out
+
+
+def pit_crews(season: int) -> list[dict]:
+    """Every team's Grand Prix stops: how fast the crew usually is, its best stop and how many went wrong."""
+    pits = read_gold(season, "fact_pit_stops")
+    races = read_gold(season, "fact_race_results")
+    if pits.empty or races.empty:
+        return []
+    teams = races.set_index(["round", "driver_code"])["team_name"].to_dict()
+    pits = pits[pits["session_type"].eq("race")].copy()
+    pits["team"] = [teams.get(key) for key in zip(pits["round"], pits["driver_code"])]
+    pits["stop_duration"] = pd.to_numeric(pits["stop_duration"], errors="coerce")
+    pits = pits[pits["team"].notna() & pits["stop_duration"].gt(1.5)]
+    crews = []
+    for team, group in pits.groupby("team"):
+        best = group.loc[group["stop_duration"].idxmin()]
+        crews.append({
+            "team": team,
+            "stops": len(group),
+            "median": round(float(group["stop_duration"].median()), 2),
+            "best": float(best["stop_duration"]),
+            "best_round": int(best["round"]),
+            "best_driver": best["driver_code"],
+            "slow": int(group["stop_duration"].gt(5).sum()),
+        })
+    return sorted(crews, key=lambda c: c["median"])
 
 
 def head_to_head(season: int) -> list[dict]:
@@ -378,6 +410,11 @@ def track_outline(season: int, round_number: int, points: int) -> dict | None:
     """A light copy of the track outline for backgrounds and thumbnails."""
     circuit = load_circuit(season, round_number)
     xs, ys = circuit.get("x") or [], circuit.get("y") or []
+    lap_path = BRONZE_ROOT / f"season={season}" / f"round={round_number:02d}" / "openf1" / "track_elevation.parquet"
+    if len(xs) < 10 and lap_path.exists():
+        # New circuits have no published map yet: draw the path of the fastest qualifying lap.
+        lap = pd.read_parquet(lap_path).sort_values("time_s")
+        xs, ys = lap["x"].tolist(), lap["y"].tolist()
     if len(xs) < 10:
         return None
     index = np.linspace(0, len(xs) - 1, min(points, len(xs))).round().astype(int)

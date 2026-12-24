@@ -18,11 +18,13 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&display=swap">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/garage.css">
+  <link rel="stylesheet" href="css/analytics.css">
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#/"><span class="brand-mark">F1</span>IQ</a>
     <nav class="topnav" id="topnav"></nav>
+    <button class="search-button" id="search" type="button" aria-label="Search (press /)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg><span>Search</span><kbd>/</kbd></button>
     <label class="season-picker">Season <select id="season-select"></select></label>
   </header>
   <main id="app" class="app"><div class="loading">Loading…</div></main>
