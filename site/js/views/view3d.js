@@ -10,6 +10,8 @@ import { carFactory } from "../carmodels.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
+import { loadRealCars, realCar } from "../scene3d/realcars.js";
+import { lineCrossings, passed, positionAt } from "../analysis/motion.js";
 
 export { buildCar };
 
@@ -65,7 +67,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         </div>
       </div>
       <input type="range" class="scrubber" id="scrub" step="0.1">
-      <p class="note">Track shape and elevation come from a real pole lap in the F1 timing feed, and the cars move on their real recorded positions. Tap or click a car to follow it. Car colours are styled on each team's colours; they are not the official liveries.${mobile ? "" : " Drag to look around in Free camera mode, scroll to zoom."}</p>
+      <p class="note">Track shape and elevation come from a real pole lap in the F1 timing feed, and the cars move on their real recorded positions. Tap or click a car to follow it. Car colours are styled on each team's colours; they are not the official liveries.${mobile ? "" : ' Detailed car models by Dave Love, kevin and Abu Saif, <a href="assets/LICENSES.md">CC BY 4.0</a>.'}${mobile ? "" : " Drag to look around in Free camera mode, scroll to zoom."}</p>
     </div>`;
 
   const canvas = target.querySelector("#gl");
@@ -130,15 +132,39 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const makeCar = (code) => {
     const group = new THREE.Group();
     // A car model you loaded yourself replaces every car when you chose "Every car".
-    const model = customCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number }, false);
-    model.add(contactShadow());
+    const simple = customCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number }, false);
+    const model = new THREE.Group();
+    model.userData.wheels = simple.userData.wheels;
+    model.add(simple, contactShadow());
     group.add(model);
     const label = labelSprite(code, driverColor(code));
     label.position.y = 3.2;
     group.add(label);
     scene.add(group);
     model.traverse((m) => { m.userData.code = code; });
-    return { code, group, model, label, heading: 0, speed: 0, out: false };
+    return { code, group, model, simple, detailed: null, label, heading: 0, speed: 0, out: false };
+  };
+
+  // Computers get the detailed car models from the race game once they have downloaded, for cars near the camera
+  // only: from further away they look the same and would cost a lot of drawing. Monaco keeps its own look.
+  let templates = null;
+  const wantsDetail = !mobile && race.slug !== "monaco_grand_prix" && !/monaco/i.test(race.name) && !navigator.connection?.saveData;
+  const DETAIL_WITHIN = 90;
+  const swapDetail = () => {
+    if (!templates) return;
+    let made = false;
+    for (const car of cars) {
+      const near = car.group.visible && car.group.position.distanceTo(camera.position) < DETAIL_WITHIN;
+      if (near && !car.detailed && !made && !car.simple.userData.custom) { // one new car a frame, so there is no hitch
+        made = true;
+        car.detailed = realCar(templates, teamOf(car.code), livery(teamOf(car.code), driverColor(car.code)));
+        car.detailed.traverse((m) => { m.userData.code = car.code; });
+        car.model.add(car.detailed);
+      }
+      if (!car.detailed) continue;
+      car.detailed.visible = near;
+      car.simple.visible = !near;
+    }
   };
 
   const setupRace = () => {
@@ -167,33 +193,44 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   };
 
   const raceSample = (car, time) => {
-    const data = replay.cars[car.code];
-    const i = (time - data.t0) / replay.step;
-    if (i < 0 || i > data.x.length - 1) return null;
-    const lo = Math.floor(i); const hi = Math.min(lo + 1, data.x.length - 1); const f = i - lo;
-    return [(data.x[lo] + (data.x[hi] - data.x[lo]) * f) / 10, -(data.y[lo] + (data.y[hi] - data.y[lo]) * f) / 10];
+    const p = positionAt(replay.cars[car.code], replay.step, time);
+    return p && [p[0] / 10, -p[1] / 10];
   };
 
-  const lapsDone = (code, time) => (replay.lap_ends[code] || []).filter((e) => e != null && e <= time).length;
+  const crossings = replay ? Object.fromEntries(Object.keys(replay.cars).map((code) => [code, lineCrossings(replay.lap_ends[code])])) : {};
+  const lapsDone = (code, time) => passed(crossings[code], time);
   const totalLaps = race.strategy?.laps || (replay ? Math.max(...Object.values(replay.lap_ends).map((l) => l.length)) : 0);
 
-  const updateCars = () => {
+  /** Height and slope of the road beside a point, blended between track points so cars don't step up and down. */
+  const roadAt = (idx, x, z) => {
+    const n = points.length;
+    const here = points[idx]; const next = points[(idx + 1) % n]; const prev = points[(idx - 1 + n) % n];
+    const along = (a, b) => ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1);
+    const forward = along(here, next);
+    const [a, b, f] = forward >= 0 ? [here, next, Math.min(1, forward)] : [prev, here, Math.max(0, Math.min(1, along(prev, here)))];
+    return a.y + (b.y - a.y) * f;
+  };
+
+  const updateCars = (dt = 0) => {
     for (const car of cars) {
       let pos; let ahead;
       let tele = null;
       if (mode === "race") {
         pos = raceSample(car, t);
-        ahead = raceSample(car, t + 1);
+        ahead = raceSample(car, t + 0.2);
         const data = replay.cars[car.code];
         const lastSample = data.t0 + (data.x.length - 1) * replay.step;
         car.out = !pos || (t > lastSample - 2 && lapsDone(car.code, t) < totalLaps);
-        if (pos && ahead) car.speed = Math.hypot(ahead[0] - pos[0], ahead[1] - pos[1]) * 3.6;
+        if (pos && ahead) { // over a second, so the number on the dash is steady
+          const [from, to] = [raceSample(car, t - 0.5) || pos, raceSample(car, t + 0.5) || ahead];
+          car.speed = Math.hypot(to[0] - from[0], to[1] - from[1]) * 3.6;
+        }
       } else {
         const lap = quali.laps[car.code];
         const time = Math.max(0, Math.min(t, lap.lap_time));
         const at = (tt) => [interp(lap.t, lap.x, tt) / 10, -interp(lap.t, lap.y, tt) / 10];
         pos = at(time);
-        ahead = at(Math.min(time + 0.25, lap.lap_time));
+        ahead = at(Math.min(time + 0.2, lap.lap_time));
         if (ahead[0] === pos[0] && ahead[1] === pos[1]) ahead = null;
         const d = interp(lap.t, lap.d, time);
         tele = {
@@ -208,12 +245,12 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       car.group.visible = Boolean(pos) && !car.out;
       if (!pos) continue;
       const idx = locate(pos[0], pos[1]);
-      const y = points[idx].y;
+      const y = roadAt(idx, pos[0], pos[1]);
       car.group.position.set(pos[0], y + 0.08, pos[1]);
       // Face the way the car is moving; when it is parked or crawling (grid, pit lane), face along the track.
       const moved = ahead ? Math.hypot(ahead[0] - pos[0], ahead[1] - pos[1]) : 0;
       let target;
-      if (moved > 0.5) target = Math.atan2(ahead[0] - pos[0], ahead[1] - pos[1]);
+      if (moved > 0.6) target = Math.atan2(ahead[0] - pos[0], ahead[1] - pos[1]);
       else {
         const a = points[idx]; const b = points[(idx + 2) % points.length];
         target = Math.atan2(b.x - a.x, b.z - a.z);
@@ -221,7 +258,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       {
         let diff = target - car.heading;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        car.heading += diff * (playing ? 0.35 : 1);
+        // Smoothed in race time, so it looks the same at 30 and 144 frames a second and at every speed.
+        car.heading += diff * (dt ? 1 - Math.exp(-dt * 9) : 1);
       }
       car.model.rotation.y = car.heading;
       if (car.lastPos && car.model.userData.wheels) {
@@ -232,7 +270,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       // Pitch with the slope of the track
       const next = points[(idx + 2) % points.length];
       const prev = points[(idx - 2 + points.length) % points.length];
-      car.model.rotation.x = -Math.atan2(next.y - prev.y, next.distanceTo(prev)) * Math.cos(car.heading - Math.atan2(next.x - prev.x, next.z - prev.z));
+      const pitch = -Math.atan2(next.y - prev.y, next.distanceTo(prev)) * Math.cos(car.heading - Math.atan2(next.x - prev.x, next.z - prev.z));
+      car.model.rotation.x += (pitch - car.model.rotation.x) * (dt ? 1 - Math.exp(-dt * 6) : 1);
       car.trackIndex = idx;
     }
   };
@@ -243,7 +282,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       return cars.map((car) => {
         const laps = lapsDone(car.code, t);
         const fraction = car.trackIndex != null ? cumulative[car.trackIndex] / cumulative[cumulative.length - 1] : 0;
-        const lastEnd = (replay.lap_ends[car.code] || []).filter((e) => e != null && e <= t).pop();
+        const lastEnd = laps ? crossings[car.code][laps - 1] : null;
         const adj = lastEnd != null && t - lastEnd < 8 && fraction > 0.8 ? 0 : fraction;
         return { code: car.code, out: car.out, progress: laps >= totalLaps ? totalLaps + 1 - (lastEnd || 0) / 1e7 : laps + adj, laps };
       }).sort((a, b) => (a.out - b.out) || (b.progress - a.progress));
@@ -269,7 +308,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     if (tvCache.has(spot)) return tvCache.get(spot).clone();
     const n = points.length;
     const targets = [-14, 0, 14].map((o) => points[(spot + o + n) % n].clone().add(new THREE.Vector3(0, 1, 0)));
-    const options = [[30, 6], [-30, 6], [20, 5], [-20, 5], [30, 14], [-30, 14], [16, 20]];
+    const options = [[30, 9], [-30, 9], [22, 8], [-22, 8], [30, 15], [-30, 15], [16, 20]]; // high enough to see over the fence
     let best = null;
     for (const [dist, height] of options) {
       const pos = sp.clone().addScaledVector(side, dist * inside).add(new THREE.Vector3(0, height, 0));
@@ -328,8 +367,9 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     }
     // Chase and onboard cameras are fixed to the car (its heading is already smoothed).
     const rigid = cameraMode === "onboard" || cameraMode === "chase" || firstFrame;
-    camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 4));
-    camLook.lerp(look, rigid ? 1 : 1 - Math.exp(-dt * 10));
+    camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 4 * Math.max(1, playing ? speed : 1)));
+    // At 5x or 20x the car covers far more ground a second, so the camera has to turn faster to hold it.
+    camLook.lerp(look, rigid ? 1 : 1 - Math.exp(-dt * 12 * Math.max(1, playing ? speed : 1)));
     camera.position.copy(camPos);
     camera.lookAt(camLook);
     camera.fov = cameraMode === "tv" ? Math.max(24, Math.min(55, 700 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 50 : 55;
@@ -472,7 +512,32 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     setPlaying(true);
   });
 
+  // Draw only when something can have changed: playing, looking around, or just after any input.
+  let awakeUntil = performance.now() + 4000;
+  const wake = (ms = 1500) => { awakeUntil = Math.max(awakeUntil, performance.now() + ms); };
+  ["pointerdown", "pointermove", "wheel", "input", "change", "click", "keydown"].forEach((type) => target.addEventListener(type, () => wake(), { passive: true, capture: true }));
+  let onScreen = true;
+  const watcher = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
+  watcher?.observe(stage);
+
+  // Hold a steady frame rate: lose a little sharpness when the computer or phone can't keep up, and take it back when it can.
+  const sharpest = renderer.getPixelRatio();
+  const softest = Math.min(sharpest, mobile ? 1.25 : 1);
+  let ratio = sharpest; let slow = 0; let quick = 0; let average = 16;
+  const keepSmooth = (ms) => {
+    if (ms > 200 || stopRecording) return; // a one-off stall, or a recording that must keep its size
+    average += (ms - average) * 0.05;
+    slow = average > 22 ? slow + 1 : 0;
+    quick = average < 17.5 ? quick + 1 : 0;
+    const next = slow > 45 ? Math.max(softest, ratio - 0.25) : quick > 900 ? Math.min(sharpest, ratio + 0.25) : ratio;
+    if (next === ratio) return;
+    ratio = next; slow = 0; quick = 0;
+    renderer.setPixelRatio(ratio);
+    resize();
+  };
+
   const resize = () => {
+    wake();
     const full = isFullscreen(stage);
     const width = full ? window.innerWidth : stage.clientWidth;
     // Phones get a tall stage; computers a wide one
@@ -491,15 +556,30 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   setMode(mode);
   resize();
+  if (wantsDetail) {
+    loadRealCars().then(async (found) => {
+      if (!found || !isCurrent()) return;
+      // Get the graphics card ready before showing them.
+      for (const template of Object.values(found)) await renderer.compileAsync?.(template, camera, scene);
+      templates = found; wake();
+    }).catch(() => {});
+  }
   let frame;
   let previous = performance.now();
+  let drawnLast = false;
   const tick = (now) => {
+    frame = requestAnimationFrame(tick);
     const dt = Math.min(0.1, (now - previous) / 1000);
+    const ms = now - previous;
     previous = now;
+    const drawing = onScreen && (playing || now < awakeUntil);
+    if (drawing && drawnLast) keepSmooth(ms);
+    drawnLast = drawing;
+    if (!drawing && !(playing && stopRecording)) return;
     if (playing) {
       t += dt * speed;
       if (t >= tMax) { t = tMax; setPlaying(false); }
-      updateCars();
+      updateCars(dt * speed);
       scrub.value = t;
     }
     updateCamera(dt);
@@ -512,13 +592,14 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((55 * Math.PI) / 360);
       car.label.scale.set(0.075 * k, 0.028 * k, 1);
     }
+    swapDetail();
     if (now - lastHud > 200) { drawHud(); lastHud = now; }
     renderer.render(scene, camera);
-    frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);
   cleanup.push(() => {
     cancelAnimationFrame(frame);
+    watcher?.disconnect();
     if (stopRecording) stopRecording();
     controls.dispose();
     renderer.dispose();

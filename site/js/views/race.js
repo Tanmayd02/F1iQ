@@ -1,5 +1,6 @@
-import { load, esc, teamBar, num, lapTime, raceTime, signed, tyreBadge, TYRE_COLORS, median } from "../data.js";
-import { lineChart, barChart } from "../charts.js";
+import { load, esc, teamBar, teamName, niceDate, num, lapTime, signed, tyreBadge, TYRE_COLORS, median } from "../data.js";
+import { lineChart, barChart, boxChart } from "../charts.js";
+import { leaderGaps, leadStints, neutralised, paceSpread, raceStory, raceTrace, steady, tyreCurves } from "../analysis/stats.js";
 import { onResize } from "../lifecycle.js";
 import { renderReplay } from "./replay.js";
 import { trackHero } from "../tracks.js";
@@ -11,7 +12,7 @@ const TABS = [
   ["3d", "3D view"],
   ["laps", "Lap times"],
   ["positions", "Positions"],
-  ["gaps", "Gaps"],
+  ["gaps", "Gaps & trace"],
   ["tyres", "Tyres & pits"],
   ["sectors", "Sectors & speed"],
   ["weather", "Weather"],
@@ -42,7 +43,7 @@ export async function renderRace(app, { season, round, tab, lap, index, isCurren
   app.innerHTML = `
     ${trackHero(race, `<div class="hero-row">
       <div>
-        <div class="eyebrow">Round ${round} · ${esc(race.date || "")} · ${esc(race.location)}, ${esc(race.country)} ${race.sprint_weekend ? '<span class="badge sprint">Sprint weekend</span>' : ""}</div>
+        <div class="eyebrow">Round ${round} · ${esc(niceDate(race.date))} · ${esc(race.location)}, ${esc(race.country)} ${race.sprint_weekend ? '<span class="badge sprint">Sprint weekend</span>' : ""}</div>
         <h1>${esc(race.name)}</h1>
       </div>
       <div class="controls">
@@ -53,6 +54,9 @@ export async function renderRace(app, { season, round, tab, lap, index, isCurren
     </div>`)}
     <nav class="tabs">${TABS.map(([key, label]) => `<a href="${key === "compare" ? `#/compare/${season}/${round}` : `#/race/${season}/${round}/${key}`}" class="${key === tab ? "active" : ""} ${key !== "results" && !available[key] ? "disabled" : ""}">${label}</a>`).join("")}</nav>
     <div id="tab"></div>`;
+  // On phones the tabs scroll sideways: start with the open one in view.
+  const tabs = app.querySelector(".tabs"); const open = tabs.querySelector(".active");
+  if (open && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = open.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - open.offsetWidth) / 2;
   app.querySelector("#race-jump").addEventListener("change", (event) => {
     location.hash = `#/race/${season}/${event.target.value}/${tab}`;
   });
@@ -165,15 +169,24 @@ function renderResults({ race, target, season, round }) {
   const weather = race.sessions.race?.weather;
   const topSpeed = summary.filter((s) => s.top_speed_trap).sort((a, b) => b.top_speed_trap - a.top_speed_trap)[0];
 
+  const person = (code) => (race.drivers[code]?.name || code || "–").split(" ").slice(-1)[0];
+  const story = raceStory(race);
+  const leads = race.sessions.race ? leadStints(race.sessions.race.laps) : [];
+  const total = leads.length ? leads[leads.length - 1].to : 0;
   target.innerHTML = `
-    <div class="grid cols-4">
-      <div class="stat"><div class="label">Winner</div><div class="value">${esc(winner?.full_name || "–")}</div><div class="detail">${esc(winner?.team_name || "")}</div></div>
+    <div class="grid stat-row">
+      <div class="stat"><div class="label">Winner</div><div class="value">${esc(winner?.full_name || "–")}</div><div class="detail">${esc(teamName(winner?.team_name))}</div></div>
       <div class="stat"><div class="label">Pole</div><div class="value">${esc(pole?.full_name || "–")}</div><div class="detail">${lapTime(pole?.best_s)}</div></div>
-      <div class="stat"><div class="label">Fastest lap</div><div class="value">${esc(fastest?.driver_code || "–")}</div><div class="detail">${lapTime(fastest?.best_lap_s)}</div></div>
-      <div class="stat"><div class="label">Biggest climb</div><div class="value">${gainers[0] && gainers[0].gained > 0 ? `${esc(gainers[0].driver_code)} +${gainers[0].gained}` : "–"}</div><div class="detail">${gainers[0] ? `P${gainers[0].grid_position} → P${gainers[0].finish_position}` : ""}</div></div>
-      ${topSpeed ? `<div class="stat"><div class="label">Top speed trap</div><div class="value">${num(topSpeed.top_speed_trap)} km/h</div><div class="detail">${esc(topSpeed.driver_code)}</div></div>` : ""}
+      <div class="stat"><div class="label">Fastest lap</div><div class="value">${esc(person(fastest?.driver_code))}</div><div class="detail">${lapTime(fastest?.best_lap_s)}</div></div>
+      <div class="stat"><div class="label">Biggest climb</div><div class="value">${gainers[0] && gainers[0].gained > 0 ? `${esc(person(gainers[0].driver_code))} +${gainers[0].gained}` : "–"}</div><div class="detail">${gainers[0] ? `P${gainers[0].grid_position} → P${gainers[0].finish_position}` : ""}</div></div>
+      ${topSpeed ? `<div class="stat"><div class="label">Top speed trap</div><div class="value">${num(topSpeed.top_speed_trap)} km/h</div><div class="detail">${esc(person(topSpeed.driver_code))}</div></div>` : ""}
       ${weather ? `<div class="stat"><div class="label">Track temperature</div><div class="value">${num(weather.track_temp_min)}–${num(weather.track_temp_max)} °C</div><div class="detail">Air ${num(weather.air_temp_min)}–${num(weather.air_temp_max)} °C${weather.rain ? " · rain" : ""}</div></div>` : ""}
     </div>
+    ${story.length ? `<div class="panel story"><h2>How it was won</h2>
+      ${leads.length ? `<div class="lead-strip" role="img" aria-label="Who led each lap">${leads.map((l) => `<a href="${race.has_replay ? `#/race/${season}/${round}/replay/${l.from}` : `#/race/${season}/${round}/positions`}" style="--c:${driverColor(race, l.code)};flex:${l.to - l.from + 1}" title="${esc(race.drivers[l.code]?.name || l.code)} led ${l.from === l.to ? `lap ${l.from}` : `laps ${l.from} to ${l.to}`}"><span>${(l.to - l.from + 1) / total > 0.075 ? esc(l.code) : ""}</span></a>`).join("")}
+        ${neutralised(race.sessions.race.status).map((q) => `<i class="${q.kind}" style="left:${((q.from - 1) / total) * 100}%;width:${((q.to - q.from + 1) / total) * 100}%" title="${{ SC: "Safety car", VSC: "Virtual safety car", RED: "Red flag" }[q.kind] || q.kind}"></i>`).join("")}</div>
+        <div class="lead-axis"><span>Lap 1</span><span>Leader of every lap${Object.keys(race.sessions.race.status || {}).length ? "; the yellow marks are safety car laps" : ""}</span><span>Lap ${total}</span></div>` : ""}
+      <div class="story-grid">${story.map((m) => `<div class="moment ${m.kind}"><b>${esc(m.title)}</b><p>${esc(m.text)}</p>${m.lap && race.has_replay ? `<a href="#/race/${season}/${round}/replay/${m.lap}">Watch lap ${m.lap} →</a>` : ""}</div>`).join("")}</div></div>` : ""}
     <div class="grid cols-2" style="margin-top:16px">
       <div class="panel"><h2>Race result</h2><div class="table-wrap">${resultTable(race, results)}</div></div>
       <div>
@@ -188,7 +201,7 @@ function resultTable(race, results) {
   ${results.map((r) => {
     const delta = r.grid_position > 0 && r.result_group === "finished" ? r.grid_position - r.finish_position : null;
     return `<tr><td class="pos">${esc(/^\d+$/.test(r.classified_position) ? r.classified_position : r.classified_position || "")}</td>
-    <td>${teamBar(driverColor(race, r.driver_code))}<b>${esc(r.driver_code)}</b> <span class="muted">${esc(r.team_name)}</span></td>
+    <td>${teamBar(driverColor(race, r.driver_code))}<a href="#/drivers/${race.season}/${r.driver_code}"><b>${esc(r.driver_code)}</b></a> <span class="muted">${esc(teamName(r.team_name))}</span></td>
     <td class="num">${r.grid_position > 0 ? num(r.grid_position) : "Pit"}</td>
     <td class="num ${delta > 0 ? "good" : delta < 0 ? "bad" : ""}">${delta == null ? "" : delta > 0 ? `+${delta}` : delta}</td>
     <td class="num">${num(r.laps)}</td><td>${esc(r.status)}</td><td class="num">${r.points ? num(r.points) : ""}</td></tr>`;
@@ -217,8 +230,8 @@ function renderLapTimes({ race, target, season, round }) {
       <div id="chart" style="margin-top:12px"></div>
       <p class="note">Shaded laps ran under Safety Car (yellow), Virtual Safety Car (orange) or red flag.</p>
     </div>
-    <div class="panel"><h2>Race pace</h2><div id="pace"></div>
-      <p class="note">Median of each driver's clean laps (no pit laps, safety cars, lap 1 or laps more than 7% off their median).</p></div>`;
+    <div class="panel"><h2>Race pace and consistency</h2><div id="pace"></div>
+      <p class="note">The white tick is each driver's typical lap, the solid box holds the middle half of their laps, and the thin bar nearly all of them. A short box means steady laps. Clean laps only: no pit laps, safety cars, lap 1 or laps more than 7% off their usual.</p></div>`;
 
   const draw = () => {
     const data = race.sessions[session];
@@ -234,12 +247,9 @@ function renderLapTimes({ race, target, season, round }) {
       height: 380, xLabel: "Lap", yLabel: "Lap time", yFormat: lapTime, tooltipTitle: (x) => `Lap ${x}`,
       bands: statusBands(data), ...lapJump(race, session, season, round),
     });
-    const summary = data.summary.filter((s) => s.median_clean_lap_s).sort((a, b) => a.median_clean_lap_s - b.median_clean_lap_s);
-    const best = summary[0]?.median_clean_lap_s;
-    barChart(target.querySelector("#pace"), summary.map((s) => ({
-      label: s.driver_code, value: s.median_clean_lap_s - best, color: driverColor(race, s.driver_code),
-      text: `${lapTime(s.median_clean_lap_s)} (${signed(s.median_clean_lap_s - best)})`,
-    })), { min: 0 });
+    const spread = paceSpread(data.laps);
+    boxChart(target.querySelector("#pace"), spread.map((p) => ({ ...p, color: driverColor(race, p.code), text: p === spread[0] ? lapTime(p.median) : `+${(p.median - spread[0].median).toFixed(3)}`,
+      tip: `<div class="title">${esc(race.drivers[p.code]?.name || p.code)}</div><div class="row"><span>Typical lap</span><span>${lapTime(p.median)}</span></div><div class="row"><span>Middle half</span><span>${lapTime(p.q1)} to ${lapTime(p.q3)}</span></div><div class="row"><span>Clean laps</span><span>${p.times.length}</span></div>` })), { format: (v) => lapTime(v).replace(/00$/, "") });
   };
   const setup = () => {
     const codes = finishOrder(race, session);
@@ -257,7 +267,7 @@ function renderLapTimes({ race, target, season, round }) {
 function renderPositions({ race, target, season, round }) {
   let session = race.sessions.race ? "race" : "sprint";
   target.innerHTML = `<div class="panel"><div class="controls">${sessionPicker(race, session)}</div><div id="chart"></div>
-    <p class="note">Position at the end of every lap. Hover to see the running order.</p></div>`;
+    <p class="note">Position at the end of every lap; the first point is the grid. Click a lap to open the replay there. Penalties added after the flag are not shown here, so the final classification can differ.</p></div>`;
   const draw = () => {
     const data = race.sessions[session];
     const codes = finishOrder(race, session);
@@ -272,7 +282,7 @@ function renderPositions({ race, target, season, round }) {
     }).filter(Boolean);
     lineChart(target.querySelector("#chart"), series, {
       height: 520, invertY: true, yMin: 1, yMax: codes.length, xLabel: "Lap", yLabel: "Position", step: false,
-      yTicks: [1, 5, 10, 15, 20].filter((v) => v <= codes.length),
+      yTicks: [1, 5, 10, 15, 20].filter((v) => v <= codes.length), yFormat: (v) => `P${v}`,
       tooltipTitle: (x) => (x === 0 ? "Grid" : `Lap ${x}`), tooltipFormat: (v) => `P${v}`, bands: statusBands(data), ...lapJump(race, session, season, round),
     });
   };
@@ -287,29 +297,43 @@ function renderGaps({ race, target, season, round }) {
   let session = race.sessions.race ? "race" : "sprint";
   let selected;
   target.innerHTML = `<div class="panel"><div class="controls">${sessionPicker(race, session)}
-      <div class="toggle" id="gap-mode"><button data-m="gap" class="active">Gap to leader</button><button data-m="int">Gap to car ahead</button></div></div>
+      <div class="toggle" id="gap-mode"><button data-m="trace" class="active">Race trace</button><button data-m="gap">Gap to leader</button><button data-m="int">Gap to car ahead</button></div>
+      <label id="against-label">Against <select id="against"></select></label></div>
     <div id="chips"></div><div id="chart" style="margin-top:12px"></div>
-    <p class="note">Timing gaps at the end of each lap. Lapped cars are left out of the gap to the leader.</p></div>`;
-  let mode = "gap";
+    <p class="note" id="gap-note"></p></div>`;
+  let mode = "trace"; let against = null;
+  const NOTES = {
+    trace: "Everyone's gap to one driver, lap by lap. Above the line is ahead of them on the road, below is behind. A steep drop is a pit stop; a slope is a car gaining or losing time.",
+    gap: "Gap to the leader at the end of each lap. Lapped cars are left out.",
+    int: "Gap to the car in front at the end of each lap. Under a second is close enough to attack.",
+  };
   const draw = () => {
     const data = race.sessions[session];
     const styles = lineStyles(race, finishOrder(race, session));
+    const trace = mode === "trace" ? raceTrace(data.laps, against) : null;
     const series = [...selected].map((code) => {
       const d = data.laps[code];
-      if (!d || !d[mode]?.length) return null;
-      return { name: code, ...styles[code], xs: d.lap, ys: d[mode] };
+      if (!d) return null;
+      const ys = trace ? trace[code].ys : mode === "gap" ? leaderGaps(d) : steady(d, "int");
+      return { name: code, ...styles[code], xs: d.lap, ys, label: code };
     }).filter(Boolean);
+    target.querySelector("#gap-note").textContent = `${NOTES[mode]} Up to three missed readings in a row are filled in with a straight line.`;
+    target.querySelector("#against-label").hidden = mode !== "trace";
     lineChart(target.querySelector("#chart"), series, {
-      height: 420, invertY: true, xLabel: "Lap", yLabel: mode === "gap" ? "Seconds behind leader" : "Seconds to car ahead",
-      yFormat: (v) => v.toFixed(1), tooltipFormat: (v) => `+${v.toFixed(3)}s`, tooltipTitle: (x) => `Lap ${x}`,
-      bands: statusBands(data), yMin: 0, ...lapJump(race, session, season, round),
+      height: 460, invertY: mode !== "trace", xLabel: "Lap", yLabel: mode === "trace" ? `Seconds ahead of or behind ${against}` : mode === "gap" ? "Seconds behind leader" : "Seconds to car ahead",
+      yFormat: (v) => (mode === "trace" ? (v > 0 ? `+${+v.toFixed(1)}` : String(+v.toFixed(1)).replace("-", "−")) : String(+v.toFixed(1))),
+      tooltipFormat: (v) => (mode === "trace" ? `${signed(v)} s` : `+${v.toFixed(3)} s`), tooltipTitle: (x) => `Lap ${x}`, zeroLine: mode === "trace",
+      bands: statusBands(data), ...(mode === "trace" ? {} : { yMin: 0 }), ...lapJump(race, session, season, round),
     });
   };
   const setup = () => {
     const codes = finishOrder(race, session);
+    against = codes[0];
+    target.querySelector("#against").innerHTML = codes.filter((c) => race.sessions[session].laps[c]).map((c) => `<option>${c}</option>`).join("");
     selected = driverChips(target.querySelector("#chips"), race, codes, codes.slice(0, 6), draw);
     draw();
   };
+  target.querySelector("#against").addEventListener("change", (e) => { against = e.target.value; draw(); });
   target.querySelectorAll("#gap-mode button").forEach((b) => b.addEventListener("click", () => {
     mode = b.dataset.m;
     target.querySelectorAll("#gap-mode button").forEach((x) => x.classList.toggle("active", x === b));
@@ -323,13 +347,14 @@ function renderGaps({ race, target, season, round }) {
 // ------------------------------------------------------------------ tyres
 
 function renderTyres({ race, target }) {
+  let allPits = false;
   let session = race.sessions.race ? "race" : "sprint";
   target.innerHTML = `
-    <div class="panel"><div class="controls">${sessionPicker(race, session)}<h2 style="margin:0">Tyre strategies</h2></div><div id="stints"></div></div>
+    <div class="panel"><div class="controls">${sessionPicker(race, session)}<h2 style="margin:0">Tyre strategies</h2></div><div class="tyre-key">${["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"].map((c) => `<span data-c="${c}">${tyreBadge(c)} ${c[0] + c.slice(1).toLowerCase()}</span>`).join("")}</div><div id="stints"></div></div>
     <div class="grid cols-2">
-      <div class="panel"><h2>Tyre wear by compound</h2><div id="deg"></div>
+      <div class="panel"><h2>How each tyre faded</h2><div id="curve"></div><p class="note">Time lost as the tyre ages, against the stint's own first laps, with the fuel effect taken out. The middle car at each age, where at least four cars ran that long.</p><div class="table-wrap" id="deg"></div>
         <p class="note">F1 does not publish tyre temperatures or wear, so this estimates wear from lap times: seconds lost per lap of tyre age on clean laps, after removing the ~0.03 s a lap gained from burning fuel. Track temperature is on the Weather tab.</p></div>
-      <div class="panel"><h2>Pit stops</h2><div class="table-wrap" id="pits"></div></div>
+      <div class="panel"><h2>Pit stops</h2><div class="table-wrap" id="pits"></div><button class="btn" id="more-pits" hidden></button></div>
     </div>
     <div class="panel"><h2>Lap time against tyre age</h2><div class="controls"><select id="deg-driver"></select></div><div id="age-chart"></div></div>`;
 
@@ -337,6 +362,7 @@ function renderTyres({ race, target }) {
     const data = race.sessions[session];
     const order = finishOrder(race, session);
     const totalLaps = Math.max(...Object.values(data.laps).map((d) => Math.max(...d.lap)));
+    target.querySelectorAll(".tyre-key span[data-c]").forEach((k) => { k.hidden = !data.stints.some((s) => s.compound === k.dataset.c); });
     const byDriver = {};
     data.stints.forEach((s) => { (byDriver[s.driver_code] ||= []).push(s); });
     target.querySelector("#stints").innerHTML = order.filter((c) => byDriver[c]).map((code) => `
@@ -345,8 +371,12 @@ function renderTyres({ race, target }) {
         const left = ((s.lap_start - 1) / totalLaps) * 100;
         const width = ((s.lap_end - s.lap_start + 1) / totalLaps) * 100;
         const title = `${s.compound} · laps ${s.lap_start}–${s.lap_end} · ${s.laps} laps${s.tyre_age_start > 1 ? ` · used set (${s.tyre_age_start - 1} laps old)` : ""}${s.deg_s_per_lap != null ? ` · ${signed(s.deg_s_per_lap)} s/lap` : ""}`;
-        return `<div class="stint" title="${esc(title)}" style="left:${left}%;width:calc(${width}% - 2px);background:${TYRE_COLORS[s.compound] || "#888"}">${s.laps}</div>`;
-      }).join("")}</div></div>`).join("") + `<p class="note">Bar labels are stint lengths in laps. Hover a stint for details.</p>`;
+        return `<div class="stint tip-on" tabindex="0" data-tip="${esc(title)}" aria-label="${esc(title)}" style="left:${left}%;width:calc(${width}% - 2px);background:${TYRE_COLORS[s.compound] || "#888"}">${s.laps}</div>`;
+      }).join("")}</div></div>`).join("") + `<p class="note">Bar labels are stint lengths in laps. Point at or tap a stint for details.</p>`;
+
+    const curves = tyreCurves(data, race.strategy?.fuel_s_per_lap);
+    lineChart(target.querySelector("#curve"), ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"].filter((c) => curves[c]).map((c) => ({ name: c[0] + c.slice(1).toLowerCase(), color: TYRE_COLORS[c], xs: curves[c].xs, ys: curves[c].ys, extra: curves[c].counts.map((n) => `${n} cars`) })),
+      { height: 260, legend: true, zeroLine: true, xLabel: "Tyre age (laps)", yLabel: "Seconds lost per lap", yFormat: (v) => `${v > 0 ? "+" : ""}${+v.toFixed(1)}`.replace("-", "−"), tooltipFormat: (v) => `${signed(v, 2)} s`, tooltipTitle: (x) => `${x} laps old` });
 
     const compounds = {};
     data.stints.forEach((s) => { if (s.deg_s_per_lap != null && s.laps >= 6) (compounds[s.compound] ||= []).push(s); });
@@ -360,10 +390,14 @@ function renderTyres({ race, target }) {
     const pits = [...data.pits].sort((a, b) => (a.stop_duration ?? 99) - (b.stop_duration ?? 99));
     const fastestStop = pits.find((p) => p.stop_duration)?.stop_duration;
     target.querySelector("#pits").innerHTML = pits.length ? `<table><thead><tr><th>Driver</th><th class="num">Lap</th><th>Tyres</th><th class="num">Stationary</th><th class="num">Pit lane</th></tr></thead><tbody>
-      ${pits.map((p) => `<tr><td>${teamBar(driverColor(race, p.driver_code))}${esc(p.driver_code)}</td><td class="num">${p.lap_number}</td>
+      ${pits.slice(0, allPits ? 99 : 10).map((p) => `<tr><td>${teamBar(driverColor(race, p.driver_code))}${esc(p.driver_code)}</td><td class="num">${p.lap_number}</td>
         <td>${tyreBadge(p.compound_before)} → ${tyreBadge(p.compound_after)}</td>
         <td class="num ${p.stop_duration === fastestStop ? "best" : ""}">${p.stop_duration ? `${num(p.stop_duration, 1)} s` : "–"}</td>
         <td class="num">${p.lane_duration ? `${num(p.lane_duration, 1)} s` : "–"}</td></tr>`).join("")}</tbody></table>` : '<div class="muted">No pit stops</div>';
+
+    const more = target.querySelector("#more-pits");
+    more.hidden = pits.length <= 10;
+    more.textContent = allPits ? "Show the 10 fastest" : `Show all ${pits.length} stops`;
 
     const select = target.querySelector("#deg-driver");
     const current = select.value || order[0];
@@ -377,16 +411,18 @@ function renderTyres({ race, target }) {
     const d = data.laps[code];
     if (!d) return;
     const stints = data.stints.filter((s) => s.driver_code === code);
-    const series = stints.map((s) => {
+    const series = stints.map((s, i) => {
       const xs = []; const ys = [];
       d.lap.forEach((lap, i) => {
         if (lap >= s.lap_start && lap <= s.lap_end && d.clean[i]) { xs.push(d.age[i]); ys.push(d.time[i]); }
       });
-      return { name: `Stint ${s.stint} ${s.compound}`, color: TYRE_COLORS[s.compound] || "#888", xs, ys };
+      const again = stints.slice(0, i).filter((o) => o.compound === s.compound).length;
+      return { name: `Stint ${s.stint}, ${s.compound.toLowerCase()}`, color: TYRE_COLORS[s.compound] || "#888", dashed: again > 0, xs, ys };
     });
-    lineChart(target.querySelector("#age-chart"), series, { height: 300, xLabel: "Tyre age (laps)", yLabel: "Lap time", yFormat: lapTime, tooltipTitle: (x) => `Tyre age ${x}` });
+    lineChart(target.querySelector("#age-chart"), series, { height: 300, legend: true, xLabel: "Tyre age (laps)", yLabel: "Lap time", yFormat: lapTime, tooltipTitle: (x) => `Tyre age ${x}` });
   };
   target.querySelector("#deg-driver").addEventListener("change", drawAge);
+  target.querySelector("#more-pits").addEventListener("click", () => { allPits = !allPits; draw(); });
   bindSessionPicker(target, (s) => { session = s; draw(); });
   draw();
   onResize(draw);
@@ -437,7 +473,7 @@ function renderSectors({ race, target }) {
     barChart(target.querySelector("#speed"), speeds.map((r) => ({ label: r.driver_code, value: r.top_speed_trap, color: driverColor(race, r.driver_code), text: `${num(r.top_speed_trap)} km/h` })),
       { min: Math.min(...speeds.map((r) => r.top_speed_trap)) - 10 });
     const ideal = rows.filter((r) => r.ideal_lap_s).sort((a, b) => a.ideal_lap_s - b.ideal_lap_s);
-    barChart(target.querySelector("#ideal"), ideal.map((r) => ({ label: r.driver_code, value: r.ideal_lap_s - ideal[0].ideal_lap_s, color: driverColor(race, r.driver_code), text: `${lapTime(r.ideal_lap_s)} (${signed(r.ideal_lap_s - ideal[0].ideal_lap_s)})` })), { min: 0 });
+    barChart(target.querySelector("#ideal"), ideal.map((r) => ({ label: r.driver_code, value: r.ideal_lap_s - ideal[0].ideal_lap_s, color: driverColor(race, r.driver_code), text: r === ideal[0] ? lapTime(r.ideal_lap_s) : signed(r.ideal_lap_s - ideal[0].ideal_lap_s) })), { min: 0 });
   };
   bindSessionPicker(target, (s) => { session = s; draw(); });
   draw();
@@ -445,6 +481,14 @@ function renderSectors({ race, target }) {
 }
 
 // ------------------------------------------------------------------ weather
+
+/** The track sensor sometimes jumps several degrees for a few minutes and back. Blank those readings. */
+function dropSpikes(values) {
+  return values.map((v, i) => {
+    const around = median(values.slice(Math.max(0, i - 7), i + 8));
+    return v != null && around != null && Math.abs(v - around) > 3 ? null : v;
+  });
+}
 
 function renderWeather({ race, target }) {
   const cards = ["qualifying", "sprint", "race"].filter((s) => race.sessions[s]?.weather).map((s) => {
@@ -461,7 +505,7 @@ function renderWeather({ race, target }) {
     const rain = [];
     w.rain.forEach((r, i) => { if (r) rain.push({ x0: w.minute[i] - 0.5, x1: w.minute[i] + 0.5, color: "#2f8fff" }); });
     lineChart(target.querySelector("#chart"), [
-      { name: "Track", color: "#ff8a3d", xs: w.minute, ys: w.track },
+      { name: "Track", color: "#ff8a3d", xs: w.minute, ys: dropSpikes(w.track) },
       { name: "Air", color: "#4fc3f7", xs: w.minute, ys: w.air },
     ], { height: 300, legend: true, xLabel: "Minutes from start of session", yLabel: "°C", tooltipFormat: (v) => `${v.toFixed(1)} °C`, tooltipTitle: (x) => `${x} min`, bands: rain });
   };

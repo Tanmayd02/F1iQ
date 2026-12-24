@@ -9,6 +9,7 @@ import { mountBlueprint, ownLines } from "../../garage/blueprintview.js";
 import { COMPONENTS, REASONS, component } from "../../garage/components.js";
 import { mountEngine, powerSplit } from "../../garage/engineview.js";
 import { modelFor } from "../../garage/models.js";
+import { HELMET_NOTE } from "../../garage/ui.js";
 import { mountShowroom, showroomHtml } from "../../garage/showroom.js";
 import { completeness, specSheet } from "../../garage/specs.js";
 import { countBy, galleryOf, loadPhotos, loadUpdates, phases, updatesOf } from "../../garage/store.js";
@@ -92,11 +93,17 @@ export async function renderCarPage(app, { car, tab, extra, calendarOf, isCurren
   ({ overview, specs, engine, blueprint, liveries, evolution, results, gallery: photos, sources })[tab](box, { car, data, gallery, mine, all, calendar, names, standing, drivers, extra, isCurrent });
 }
 
-function overview(box, { car, mine, names, standing, gallery, isCurrent }) {
+async function helmets(box, car, drivers, isCurrent) {
+  if (!drivers.length) return; const mod = await import("../../garage/helmetview.js").catch(() => null); if (!mod || !isCurrent()) return;
+  box.querySelectorAll("[data-helmet]").forEach((el) => { const d = drivers[Number(el.dataset.helmet)]; mod.mountHelmet(el, { scheme: standardScheme(car), number: d.number, name: d.name }); });
+}
+
+function overview(box, { car, mine, names, standing, gallery, drivers, isCurrent }) {
   const n = completeness(car); const special = liveriesOf(car).slice(1); const parts = Object.entries(countBy(mine, "part")).sort((a, b) => b[1] - a[1]).slice(0, 5); const first = mine.filter((u) => u.round > 1); const top = Object.entries(countBy(first, "round")).sort((a, b) => b[1] - a[1])[0];
   const key = specSheet(car).flatMap((g) => g.rows); const row = (k) => key.find((r) => r.key === k);
   const stat = (l, v) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`;
   box.innerHTML = `${showroomHtml({ title: `${car.season} ${fullName(car)}`, tag: "Drag to turn it, pinch to zoom", model: modelFor(car) })}
+    ${drivers.length ? `<div class="g-helmets">${drivers.map((d, i) => `<a class="g-helmet" href="#/drivers/${car.season}/${d.code}" style="--c:${standardScheme(car).base}"><span class="g-helmet-stage" data-helmet="${i}"></span><span><b>${esc(d.name)}</b><small>${d.number ? `Number ${esc(String(d.number))}` : esc(d.code || "")}</small></span></a>`).join("")}</div><p class="credit" style="max-width:none">${HELMET_NOTE}</p>` : ""}
     ${standing ? `<div class="grid cols-4 stats-2">${stat("Championship", `P${standing.standing_position}`)}${stat("Points", num(standing.total_points))}${stat("Wins", standing.wins)}${stat("Podiums", standing.podiums)}</div>` : ""}
     <div class="grid cols-2" style="margin-top:16px">
       <div class="panel"><h2>At a glance</h2><dl class="g-dl">${["model", "maker", "front", "rear", "gearbox", "calipers", "wheelbase", "weight", "fuel"].map(row).map((r) => `<div><dt>${r.label === "Front" || r.label === "Rear" ? `${r.label} suspension` : r.label === "Calipers" ? "Brake calipers" : r.label === "Model" ? "Power unit" : esc(r.label)}</dt><dd>${r.value ? `${esc(r.value)} ${trust(r.status)}` : trust("unknown")}</dd></div>`).join("")}</dl>
@@ -110,6 +117,7 @@ function overview(box, { car, mine, names, standing, gallery, isCurrent }) {
     ${galleryOf(gallery, car).length ? `<h2 class="g-h">Photos</h2><div class="g-rail">${galleryOf(gallery, car).filter((_, i, a) => i % Math.max(1, Math.floor(a.length / 6)) === 0).slice(0, 6).map((p) => `<a class="g-shot" href="${carHref(car, "gallery")}">${photoImg(p, 500, "", `${car.chassis} at the ${names[p.round]}`)}<b>${esc(shortGp(names[p.round]))}</b><span>${esc(p.artist)}, ${esc(p.license)}</span></a>`).join("")}</div>` : ""}`;
   dropBrokenPhotos(box);
   mountShowroom(box, { car, scheme: standardScheme(car), isCurrent });
+  helmets(box, car, drivers, isCurrent);
 }
 
 function specs(box, { car }) {

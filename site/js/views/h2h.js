@@ -2,6 +2,7 @@
 import { load, esc, num, signed, median } from "../data.js";
 import { lineChart, barChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
+import { qualiGap } from "../analysis/stats.js";
 
 export async function renderH2H(app, { season, pair, isCurrent }) {
   const data = await load(`${season}/season.json`);
@@ -19,7 +20,7 @@ export async function renderH2H(app, { season, pair, isCurrent }) {
   const ra = Object.fromEntries((data.driver_rounds[a] || []).map((r) => [r.round, r]));
   const rb = Object.fromEntries((data.driver_rounds[b] || []).map((r) => [r.round, r]));
   const both = Object.keys(ra).map(Number).filter((r) => rb[r]).sort((x, y) => x - y);
-  const quali = both.filter((r) => ra[r].quali_s && rb[r].quali_s).map((r) => ({ r, gap: rb[r].quali_s - ra[r].quali_s, pct: ((rb[r].quali_s - ra[r].quali_s) / ra[r].quali_s) * 100 }));
+  const quali = both.map((r) => ({ r, ...qualiGap(ra[r], rb[r]) })).filter((q) => q.gap != null);
   const pace = both.filter((r) => ra[r].pace_s && rb[r].pace_s).map((r) => ({ r, gap: rb[r].pace_s - ra[r].pace_s }));
   const qualiPos = both.filter((r) => ra[r].quali && rb[r].quali);
   const racePos = both.filter((r) => ra[r].result === "finished" && rb[r].result === "finished");
@@ -30,6 +31,7 @@ export async function renderH2H(app, { season, pair, isCurrent }) {
   const degB = median(both.map((r) => rb[r].deg_s).filter((v) => v != null));
   const medQ = median(quali.map((q) => q.gap));
   const medP = median(pace.map((p) => p.gap));
+  const sides = () => `<div class="sides"><span><i style="background:${colorB}"></i>${esc(b)} faster</span><span>${esc(a)} faster<i style="background:${color(a)}"></i></span></div>`;
   const who = (gap) => (gap > 0 ? a : b);
 
   app.innerHTML = `
@@ -54,13 +56,13 @@ export async function renderH2H(app, { season, pair, isCurrent }) {
       <div class="stat"><div class="label">Typical race pace gap</div><div class="value">${medP == null ? "–" : `${esc(who(medP))} by ${Math.abs(medP).toFixed(3)} s/lap`}</div><div class="detail">Median clean-lap time, ${pace.length} races</div></div>
       <div class="stat"><div class="label">Tyre wear (lap time lost per lap of a stint)</div><div class="value">${degA == null ? "–" : `${a} ${degA.toFixed(3)} · ${b} ${degB?.toFixed(3) ?? "–"}`}</div><div class="detail">Lower means gentler on tyres (fuel effect removed)</div></div>
     </div>
-    <div class="panel" style="margin-top:16px"><h2>Qualifying gap by round</h2><div id="qgap"></div><p class="note">Bar length is the gap; its colour shows who was faster (${esc(a)} <span style="color:${color(a)}">■</span>, ${esc(b)} <span style="color:${colorB}">■</span>).</p></div>
     <div class="grid cols-2" style="margin-top:16px">
-      <div class="panel"><h2>Race pace gap (s per lap)</h2><div id="pgap"></div><p class="note">Above zero: ${esc(a)} quicker on clean laps.</p></div>
-      <div class="panel"><h2>Finishing positions</h2><div id="finish"></div></div>
+      <div class="panel"><h2>Qualifying gap by round</h2>${sides()}<div id="qgap"></div><p class="note">Seconds a lap, from the last part of qualifying both drivers reached.</p></div>
+      <div class="panel"><h2>Race pace gap by round</h2>${sides()}<div id="pgap"></div><p class="note">Seconds a lap between their typical clean laps. Strategy, traffic and weather play a part.</p></div>
     </div>
+    <div class="panel"><h2>Finishing positions</h2><div id="finish"></div></div>
     <div class="panel" style="margin-top:16px"><h2>Round by round</h2><div class="table-wrap"><table>
-      <thead><tr><th>Round</th><th class="num">Quali ${esc(a)}</th><th class="num">Quali ${esc(b)}</th><th class="num">Gap</th><th class="num">Finish ${esc(a)}</th><th class="num">Finish ${esc(b)}</th><th class="num">Pace gap</th></tr></thead>
+      <thead><tr><th>Round</th><th class="num">Quali ${esc(a)}</th><th class="num">Quali ${esc(b)}</th><th class="num">Quali gap</th><th class="num">Finish ${esc(a)}</th><th class="num">Finish ${esc(b)}</th><th class="num">Pace gap</th></tr></thead>
       <tbody>${both.map((r) => {
         const q = quali.find((x) => x.r === r); const p = pace.find((x) => x.r === r);
         return `<tr><td><a href="#/race/${season}/${r}">${esc(names[r] || r)}</a></td><td class="num">${ra[r].quali ? `P${num(ra[r].quali)}` : "–"}</td><td class="num">${rb[r].quali ? `P${num(rb[r].quali)}` : "–"}</td>
@@ -73,14 +75,17 @@ export async function renderH2H(app, { season, pair, isCurrent }) {
   app.querySelector("#b").addEventListener("change", go);
 
   const draw = () => {
-    barChart(app.querySelector("#qgap"), quali.map((q) => ({ label: names[q.r]?.slice(0, 12) || q.r, value: Math.abs(q.gap), color: q.gap >= 0 ? color(a) : colorB, text: `${q.gap >= 0 ? a : b} +${Math.abs(q.gap).toFixed(3)}` })), { rowHeight: 22, min: 0 });
-    lineChart(app.querySelector("#pgap"), [{ name: `${a} advantage`, color: color(a), xs: pace.map((p) => p.r), ys: pace.map((p) => Number(p.gap.toFixed(3))) }],
-      { height: 240, xLabel: "Round", tooltipTitle: (x) => names[x] || `Round ${x}`, tooltipFormat: (v) => `${v > 0 ? a : b} +${Math.abs(v).toFixed(3)} s`, xFormat: (v) => String(Math.round(v)) });
+    const gapBars = (id, list) => barChart(app.querySelector(id), list.map((q) => ({
+      label: names[q.r] || q.r, value: q.gap, color: q.gap >= 0 ? color(a) : colorB, text: Math.abs(q.gap).toFixed(3),
+      tip: `<div class="title">${esc(names[q.r] || "")}</div>${esc(q.gap >= 0 ? a : b)} faster by ${Math.abs(q.gap).toFixed(3)} s${q.part ? ` in ${q.part}` : " a lap"}`,
+    })));
+    gapBars("#qgap", quali);
+    gapBars("#pgap", pace);
     lineChart(app.querySelector("#finish"), [a, b].map((c, i) => ({
       name: c, color: i ? colorB : color(a),
       xs: both.filter((r) => (i ? rb : ra)[r].result === "finished").map((r) => r),
       ys: both.filter((r) => (i ? rb : ra)[r].result === "finished").map((r) => (i ? rb : ra)[r].finish),
-    })), { height: 240, invertY: true, yMin: 1, legend: true, xLabel: "Round", tooltipTitle: (x) => names[x] || `Round ${x}`, tooltipFormat: (v) => `P${v}`, xFormat: (v) => String(Math.round(v)) });
+    })), { height: 260, invertY: true, yMin: 1, yTicks: [1, 5, 10, 15, 20], yFormat: (v) => `P${v}`, legend: true, xLabel: "Round", tooltipTitle: (x) => names[x] || `Round ${x}`, tooltipFormat: (v) => `P${v}`, xFormat: (v) => String(Math.round(v)) });
   };
   draw();
   onResize(draw);

@@ -1,5 +1,5 @@
 // Driver and team pages: the current grid, all-time tables, and full profiles.
-import { load, esc, num } from "../data.js";
+import { load, esc, num, teamName as shortTeam } from "../data.js";
 import { lineChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
 import { wikiProfile, wikiThumbs, photoCredit } from "../wiki.js";
@@ -101,8 +101,8 @@ export async function renderDriversIndex(app, { season, isCurrent }) {
         <div class="pc-body">
           <div class="pc-pos">P${s.standing_position} · ${num(s.total_points)} pts</div>
           <div class="pc-name">${flag(person?.nationality)} ${esc(info.name || s.full_name)}</div>
-          <div class="pc-team">${esc(info.team || s.team_name || "")}</div>
-          ${person ? `<div class="pc-stats"><span><b>${person.wins}</b> wins</span><span><b>${person.podiums}</b> podiums</span><span><b>${person.titles}</b> titles</span></div>` : ""}
+          <div class="pc-team">${esc(shortTeam(info.team || s.team_name))}</div>
+          ${person ? `<div class="pc-stats"><span><b>${person.wins}</b> win${person.wins === 1 ? "" : "s"}</span><span><b>${person.podiums}</b> podium${person.podiums === 1 ? "" : "s"}</span><span><b>${person.titles}</b> title${person.titles === 1 ? "" : "s"}</span></div>` : ""}
         </div>
       </a>`).join("")}</div>
     <div class="panel" style="margin-top:20px"><h2>All-time drivers</h2><div id="all"></div>
@@ -139,7 +139,7 @@ export async function renderDriver(app, { id, isCurrent, index }) {
 
   app.innerHTML = `
     <section class="hero profile-hero" style="--c1:${scheme.base};--c2:${scheme.second};--stripe:linear-gradient(90deg,${scheme.base},${scheme.second},${scheme.accent})">
-      <div class="hero-content profile-head">
+      <div class="hero-content profile-head with-helmet">
         <div class="profile-photo" id="photo">${avatar(null, d.name, scheme.base, "xl")}</div>
         <div>
           <div class="eyebrow">${flag(d.nationality)} ${esc(d.nationality || "")} ${d.number ? `· #${esc(d.number)}` : ""} ${d.code ? `· ${esc(d.code)}` : ""}</div>
@@ -148,6 +148,7 @@ export async function renderDriver(app, { id, isCurrent, index }) {
           ${carsOfTeam(teamName).some((c) => c.season === d.stats.last_season) ? `<div class="controls" style="margin:10px 0 0">${carsOfTeam(teamName).filter((c) => c.season === d.stats.last_season).map((c) => `<a class="btn" href="#/garage/car/${c.season}/${c.id}">${c.season} car: ${esc(c.chassis)} →</a>`).join("")}</div>` : ""}
           ${d.titles.length ? `<div class="crowns">${d.titles.map((y) => `<span class="crown">🏆 ${y}</span>`).join("")}</div>` : ""}
         </div>
+        ${s.last_season >= 2025 ? `<figure class="profile-helmet"><div class="g-helmet-stage" id="helmet"></div><figcaption>F1iQ's own design, not the real one</figcaption></figure>` : ""}
       </div>
     </section>
     <div class="grid cols-4 stats-2" style="margin-top:16px">
@@ -179,6 +180,8 @@ export async function renderDriver(app, { id, isCurrent, index }) {
     onResize(draw);
   }
 
+  const helmet = app.querySelector("#helmet");
+  if (helmet) import("../garage/helmetview.js").then(({ mountHelmet }) => { if (isCurrent()) mountHelmet(helmet, { scheme, number: d.number, name: d.name }); }).catch(() => {});
   const wiki = await wikiProfile(d.wiki);
   if (!isCurrent()) return;
   const bio = app.querySelector("#bio");
@@ -213,9 +216,9 @@ export async function renderTeamsIndex(app, { season, isCurrent }) {
         <div class="tc-livery"><span></span><span></span><span></span></div>
         <div class="tc-body">
           <div class="pc-pos">P${t.standing_position} · ${num(t.total_points)} pts</div>
-          <div class="pc-name">${esc(t.team_name)}</div>
+          <div class="pc-name">${esc(shortTeam(t.team_name))}</div>
           <div class="pc-team">${drivers.map((d) => esc(d.name)).join(" · ")}</div>
-          ${team ? `<div class="pc-stats"><span><b>${team.titles}</b> titles</span><span><b>${team.wins}</b> wins</span><span>since <b>${team.first_season}</b></span></div>` : ""}
+          ${team ? `<div class="pc-stats"><span><b>${team.titles}</b> title${team.titles === 1 ? "" : "s"}</span><span><b>${team.wins}</b> win${team.wins === 1 ? "" : "s"}</span><span>since <b>${team.first_season}</b></span></div>` : ""}
         </div>
       </a>`).join("")}</div>
     <div class="panel" style="margin-top:20px"><h2>All-time teams</h2><div id="all"></div></div>`;

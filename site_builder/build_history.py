@@ -313,7 +313,10 @@ def main() -> None:
         bw = sum(1 for r in wins if r["season"] == best_season)
         if bw >= 2:
             facts.append(f"Best season by wins: {best_season}, with {bw} wins.")
-        facts.append(f"Raced in {len(seasons_raced)} seasons, from {seasons_raced[0]} to {seasons_raced[-1]}, with {stats['drivers']} different drivers.")
+        if len(seasons_raced) > 1:
+            facts.append(f"Raced in {len(seasons_raced)} seasons, from {seasons_raced[0]} to {seasons_raced[-1]}, with {stats['drivers']} different drivers.")
+        else:
+            facts.append(f"{seasons_raced[0]} is its only season, with {stats['drivers']} drivers.")
         per_season = []
         for season in seasons_raced:
             sr = [r for r in races if r["season"] == season]

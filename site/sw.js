@@ -1,8 +1,8 @@
 // Offline support for the installed app.
 // The page, its code, styles and data: the newest version when online, from the cache when offline.
 // Big files that rarely change (the 3D library, 3D cars, blueprints, icons, fonts): from the cache at once, refreshed in the background.
-const CACHE = "f1iq-v5";
-const SHELL = ["./", "index.html", "css/style.css", "css/garage.css", "js/app.js", "vendor/three.min.js", "manifest.webmanifest", "icons/icon-192.png"];
+const CACHE = "f1iq-v7";
+const SHELL = ["./", "index.html", "css/style.css", "css/garage.css", "css/analytics.css", "js/app.js", "vendor/three.min.js", "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

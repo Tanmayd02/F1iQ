@@ -1,4 +1,4 @@
-import { load, esc, num, teamBar } from "../data.js";
+import { load, esc, num, teamBar, teamName } from "../data.js";
 import { lineChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
 
@@ -33,11 +33,12 @@ export async function renderDrivers(app, { season, driver, isCurrent }) {
   }
 
   app.innerHTML = `
-    <div class="controls" style="justify-content:space-between">
-      <div><div class="muted">${season} · ${esc(info.team || standing.team_name || "")}</div><h1>${teamBar(info.color)}${esc(info.name || standing.full_name || code)}</h1></div>
-      <select id="driver">${standings.map((d) => `<option value="${d.driver_code}" ${d.driver_code === code ? "selected" : ""}>${d.standing_position}. ${esc(d.full_name)}</option>`).join("")}</select>
-    </div>
-    <div class="grid cols-4">
+    <div class="hero" style="--c1:${info.color || "#3d7bff"};--c2:#1a2545;--stripe:${info.color || "#3d7bff"}"><div class="hero-content hero-row">
+      <div><div class="eyebrow">${season} · ${esc(teamName(info.team || standing.team_name))}${info.number ? ` · #${esc(info.number)}` : ""}</div><h1>${esc(info.name || standing.full_name || code)}</h1>
+        <div class="muted">${teammate ? `<a href="#/h2h/${season}/${code},${teammate}">Head-to-head with ${esc(teammate)} →</a>` : ""}</div></div>
+      <select id="driver" aria-label="Driver">${standings.map((d) => `<option value="${d.driver_code}" ${d.driver_code === code ? "selected" : ""}>${d.standing_position}. ${esc(d.full_name)}</option>`).join("")}</select>
+    </div></div>
+    <div class="grid stat-row" style="margin-top:16px">
       <div class="stat"><div class="label">Championship</div><div class="value">P${standing.standing_position ?? "–"}</div><div class="detail">${num(standing.total_points)} pts (${num(standing.sprint_points)} from sprints)</div></div>
       <div class="stat"><div class="label">Wins / podiums</div><div class="value">${standing.wins ?? 0} / ${standing.podiums ?? 0}</div><div class="detail">Best finish P${finishes.length ? Math.min(...finishes) : "–"}</div></div>
       <div class="stat"><div class="label">Average qualifying</div><div class="value">${qualis.length ? (qualis.reduce((a, b) => a + b, 0) / qualis.length).toFixed(1) : "–"}</div><div class="detail">Average finish ${num(standing.avg_finish_position, 1)}</div></div>
@@ -57,9 +58,9 @@ export async function renderDrivers(app, { season, driver, isCurrent }) {
   const draw = () => {
     const xs = rounds.map((r) => r.round);
     lineChart(app.querySelector("#positions"), [
-      { name: "Qualifying", color: "#b14dff", xs, ys: rounds.map((r) => r.quali ?? null) },
-      { name: "Finish", color: info.color || "#e10600", xs, ys: rounds.map((r) => (r.result === "finished" ? r.finish : null)) },
-    ], { height: 280, legend: true, invertY: true, yMin: 1, yMax: 22, yTicks: [1, 5, 10, 15, 20], xTicks: xs, xLabel: "Round", tooltipFormat: (v) => `P${v}`, tooltipTitle: (x) => `R${x} · ${names[x] || ""}` });
+      { name: "Qualifying", color: "#c9d3ee", dashed: true, xs, ys: rounds.map((r) => r.quali ?? null) },
+      { name: "Finish", color: info.color || "#e10600", dots: 3.5, width: 2.5, xs, ys: rounds.map((r) => (r.result === "finished" ? r.finish : null)) },
+    ], { height: 280, legend: true, invertY: true, yMin: 1, yMax: 22, yFormat: (v) => `P${v}`, yTicks: [1, 5, 10, 15, 20], xTicks: xs, xLabel: "Round", tooltipFormat: (v) => `P${v}`, tooltipTitle: (x) => `R${x} · ${names[x] || ""}` });
 
     const cumulative = (list) => { let total = 0; return list.map((r) => (total += (r.points || 0) + (r.sprint_points || 0))); };
     const series = [{ name: code, color: info.color || "#e10600", xs, ys: cumulative(rounds) }];

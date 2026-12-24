@@ -4,20 +4,11 @@ import { cleanup, onResize } from "../lifecycle.js";
 import { makeProjection, setupCanvas } from "./replay.js";
 import { canRecord, startRecording } from "../video.js";
 import { trackHero } from "../tracks.js";
+import { alignLaps, gapTrace, interpolate, miniSectors, rulerLap, usableLaps } from "../analysis/laps.js";
+import { stackTags } from "../analysis/motion.js";
 
 const MINI_SECTORS = 30;
 const SPEEDS = [0.25, 0.5, 1, 2];
-
-export function interpolate(xs, ys, x) {
-  const n = xs.length;
-  if (!n) return null;
-  if (x <= xs[0]) return ys[0];
-  if (x >= xs[n - 1]) return ys[n - 1];
-  let lo = 0; let hi = n - 1;
-  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] <= x) lo = mid; else hi = mid; }
-  const f = (x - xs[lo]) / (xs[hi] - xs[lo] || 1);
-  return ys[lo] + (ys[hi] - ys[lo]) * f;
-}
 
 function lighten(hex, amount) {
   const value = hex.replace("#", "");
@@ -45,8 +36,11 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
   const rounds = calendar.filter((r) => r.has_results && r.has_tracking);
   if (!round) round = rounds[rounds.length - 1]?.round;
   const pad = String(round).padStart(2, "0");
-  const [race, quali] = await Promise.all([load(`${season}/${pad}/race.json`), load(`${season}/${pad}/quali.json`).catch(() => null)]);
+  const [race, feed] = await Promise.all([load(`${season}/${pad}/race.json`), load(`${season}/${pad}/quali.json`).catch(() => null)]);
   if (!isCurrent()) return;
+  // Put every lap on one distance scale, pinned to the official sector times, before comparing anything.
+  const raw = usableLaps(feed?.laps);
+  const quali = feed && { ...feed, laps: Object.keys(raw).length > 1 ? alignLaps(raw, race.sessions.qualifying?.laps, rulerLap(raw)) : raw };
 
   const order = race.qualifying.map((q) => q.driver_code);
   const available = quali ? [...order.filter((c) => quali.laps[c]), ...Object.keys(quali.laps).filter((c) => !order.includes(c))] : [];
@@ -86,13 +80,13 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
       <input type="range" class="scrubber" id="scrub" min="0" step="0.01" value="0">
       <p class="note">Each car follows its real path and speed from the F1 timing feed (about 4 samples a second). The track is coloured by which selected driver was fastest through each of ${MINI_SECTORS} mini-sectors. The tower shows the gap to the fastest selected lap at the same point on track. Record video saves one full lap as a video file.</p>
     </div>
-    <div class="panel"><h3>Gap to the fastest selected lap</h3><div id="delta"></div></div>
-    <div class="panel"><h3>Speed (km/h)</h3><div id="speed-chart"></div></div>
+    <div class="panel"><h2>Lap summary</h2><div class="table-wrap" id="summary"></div></div>
+    <div class="panel"><h2>Where the time went</h2><div id="delta"></div><p class="note" id="delta-note"></p></div>
+    <div class="panel"><h2>Speed</h2><div id="speed-chart"></div></div>
     <div class="grid cols-2">
-      <div class="panel"><h3>Throttle (%)</h3><div id="throttle"></div></div>
-      <div class="panel"><h3>Brake</h3><div id="brake"></div></div>
-      <div class="panel"><h3>Gear</h3><div id="gear"></div></div>
-      <div class="panel"><h3>Lap summary</h3><div class="table-wrap" id="summary"></div></div>
+      <div class="panel"><h2>Throttle</h2><div id="throttle"></div></div>
+      <div class="panel"><h2>Brake</h2><div id="brake"></div></div>
+      <div class="panel"><h2>Gear</h2><div id="gear"></div></div>
     </div>`;
   bindRound(app, season);
 
@@ -132,18 +126,7 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     selected.sort((a, b) => quali.laps[a].lap_time - quali.laps[b].lap_time);
     colors = colorsFor(selected, race.drivers);
     reference = quali.laps[selected[0]];
-    // Mini-sector winners
-    const total = Math.min(...laps().map((l) => l.lap.d[l.lap.d.length - 1]));
-    const seg = total / MINI_SECTORS;
-    segmentWinners = [];
-    for (let s = 0; s < MINI_SECTORS; s += 1) {
-      let best = null; let bestTime = Infinity;
-      for (const { code, lap } of laps()) {
-        const time = interpolate(lap.d, lap.t, (s + 1) * seg) - interpolate(lap.d, lap.t, s * seg);
-        if (time < bestTime) { bestTime = time; best = code; }
-      }
-      segmentWinners.push({ d0: s * seg, d1: (s + 1) * seg, code: best });
-    }
+    segmentWinners = miniSectors(Object.fromEntries(laps().map((l) => [l.code, l.lap])), MINI_SECTORS);
     tau = Math.min(tau, maxTime());
     scrub.max = maxTime() + 1.5;
     updateHash();
@@ -158,15 +141,15 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     const { context: ctx, width, height } = view;
     // Background
     const gradient = ctx.createLinearGradient(0, 0, width, height);
-    gradient.addColorStop(0, "#15151e");
-    gradient.addColorStop(1, "#0b0b10");
+    gradient.addColorStop(0, "#111b38");
+    gradient.addColorStop(1, "#0a1022");
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
 
     // Track, coloured by mini-sector winner
     const lap = reference;
     ctx.lineCap = "round"; ctx.lineJoin = "round";
-    ctx.strokeStyle = "#2b2b36"; ctx.lineWidth = 16;
+    ctx.strokeStyle = "#26345c"; ctx.lineWidth = 16;
     ctx.beginPath();
     lap.x.forEach((x, i) => { const [px, py] = project(x, lap.y[i]); if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
     ctx.stroke();
@@ -204,13 +187,15 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
         throttle: interpolate(l.d, l.throttle, d), brake: interpolate(l.d, l.brake, d), lapTime: l.lap_time,
       };
     });
-    for (const car of [...state].reverse()) {
+    const tags = state.map((car) => { const [x, y] = project(car.x, car.y); return { car, x, y }; });
+    stackTags(tags);
+    for (const { car, drop } of [...tags].reverse()) {
       const [px, py] = project(car.x, car.y);
       ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2);
       ctx.fillStyle = colors[car.code]; ctx.fill();
       ctx.lineWidth = 2.5; ctx.strokeStyle = "#0b0b10"; ctx.stroke();
       ctx.font = "700 12px 'Titillium Web', system-ui";
-      ctx.fillStyle = "#fff"; ctx.fillText(car.code, px + 12, py + 4);
+      ctx.fillStyle = "#fff"; ctx.fillText(car.code, px + 13, py + 4 + drop);
     }
 
     // Title + clock
@@ -278,18 +263,27 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     const series = (key) => laps().map(({ code, lap }) => ({ name: code, color: colors[code], xs: lap.d, ys: lap[key] }));
     lineChart(app.querySelector("#delta"), laps().map(({ code, lap }) => ({
       name: code, color: colors[code], xs: reference.d,
-      ys: reference.d.map((d) => interpolate(lap.d, lap.t, d) - interpolate(reference.d, reference.t, d)),
-    })), { ...common, height: 240, yFormat: (v) => v.toFixed(2), tooltipFormat: (v) => `${signed(v)} s` });
-    lineChart(app.querySelector("#speed-chart"), series("speed"), { ...common, height: 300, tooltipFormat: (v) => `${v} km/h` });
-    lineChart(app.querySelector("#throttle"), series("throttle"), { ...common, height: 200, yMin: 0, yMax: 100 });
-    lineChart(app.querySelector("#brake"), series("brake"), { ...common, height: 200, step: true });
-    lineChart(app.querySelector("#gear"), series("gear"), { ...common, height: 200, step: true, yTicks: [2, 4, 6, 8] });
+      ys: gapTrace(lap, reference),
+    })), { ...common, height: 260, invertY: true, zeroLine: true, leftMin: 64, yFormat: (v) => (v ? signed(v, 2) : "0"), tooltipFormat: (v) => `${signed(v)} s` });
+    lineChart(app.querySelector("#speed-chart"), series("speed"), { ...common, height: 300, leftMin: 64, yLabel: "km/h", tooltipFormat: (v) => `${Math.round(v)} km/h` });
+    lineChart(app.querySelector("#throttle"), series("throttle"), { ...common, height: 200, yMin: 0, yMax: 100, yTicks: [0, 50, 100], yFormat: (v) => `${Math.round(v)}%` });
+    lineChart(app.querySelector("#brake"), series("brake"), { ...common, height: 200, step: true, yTicks: [0, 100], yFormat: (v) => (v > 0 ? "On" : "Off") });
+    lineChart(app.querySelector("#gear"), series("gear"), { ...common, height: 200, step: true, yTicks: [2, 4, 6, 8], tooltipFormat: (v) => String(Math.round(v)) });
 
+    const holes = laps().some(({ lap }) => gapTrace(lap, reference).includes(null));
+    app.querySelector("#delta-note").textContent = `Seconds behind ${selected[0]}'s lap at the same place on track: a line falling away is time being lost. Laps are lined up on the official sector times, so the gap is exact at each sector line and good to about a tenth between them.${holes ? " The blank stretch is where the timing feed lost a car for a while." : ""}`;
+
+    const sectors = Object.fromEntries(laps().map(({ code, lap }) => {
+      const s = race.sessions.qualifying?.laps[code]; const i = s?.lap.indexOf(lap.lap) ?? -1;
+      return [code, i < 0 ? [] : [s.s1[i], s.s2[i], s.s3[i]]];
+    }));
+    const quickest = [0, 1, 2].map((k) => Math.min(...Object.values(sectors).map((v) => v[k] ?? Infinity)));
     const wins = {};
     segmentWinners.forEach((s) => { wins[s.code] = (wins[s.code] || 0) + 1; });
-    app.querySelector("#summary").innerHTML = `<table><thead><tr><th>Driver</th><th class="num">Lap</th><th class="num">Gap</th><th class="num">Top speed</th><th class="num">Mini-sectors won</th><th class="num">Full throttle</th></tr></thead><tbody>
+    app.querySelector("#summary").innerHTML = `<table><thead><tr><th>Driver</th><th class="num">Lap</th><th class="num">Gap</th><th class="num">S1</th><th class="num">S2</th><th class="num">S3</th><th class="num">Top speed</th><th class="num">Mini-sectors won</th><th class="num">Full throttle</th></tr></thead><tbody>
       ${laps().map(({ code, lap }) => `<tr><td><span class="team-bar" style="background:${colors[code]}"></span><b>${code}</b></td>
         <td class="num">${lapTime(lap.lap_time)}</td><td class="num">${code === selected[0] ? "" : signed(lap.lap_time - reference.lap_time)}</td>
+        ${[0, 1, 2].map((k) => `<td class="num ${sectors[code][k] === quickest[k] ? "best" : ""}">${num(sectors[code][k], 3)}</td>`).join("")}
         <td class="num">${num(Math.max(...lap.speed))} km/h</td><td class="num">${wins[code] || 0}</td>
         <td class="num">${num((lap.throttle.filter((v) => v >= 98).length / lap.throttle.length) * 100, 0)}%</td></tr>`).join("")}</tbody></table>`;
   };

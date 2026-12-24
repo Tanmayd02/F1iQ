@@ -223,9 +223,9 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const terrain = buildTerrain(points, grassMap);
   scene.add(terrain.mesh);
   await progressTo(50, "Planting trees");
-  // Laptops get "Ultra" graphics on the circuits with their own look (not Monaco or Belgium)
+  // Laptops get "Ultra" graphics on the circuits with their own look (every one but Monaco)
   const theme = circuitTheme(race);
-  // Detailed 2026 car models on computers (not at Monaco or Spa, which stay as they were).
+  // Detailed car models on computers (not at Monaco, which stays as it was).
   // A car model of your own from the Garage still comes first.
   const carFor = (code, compound, opts, isPlayer) => {
     const own = makeCar(scheme(code), compound, opts, isPlayer);
@@ -235,7 +235,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     return realCar(realTemplates, race.drivers?.[code]?.team || "", scheme(code));
   };
   const ultra = !!theme && !mobile && settings.gfx !== "high";
-  const trees = buildTrees(points, terrain.heightAt, mobile ? 550 : ultra ? 3600 : 1800);
+  const trees = buildTrees(points, terrain.heightAt, Math.round((mobile ? 550 : ultra ? 3600 : 1800) * Math.min(2.2, Math.max(1, theme?.treeMul || 1))), { classic: !theme });
   scene.add(trees);
   await progressTo(62, "Filling the grandstands");
   decorate(trackGroup, points, track3d.corners, { mobile });
@@ -267,7 +267,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   [[60, 0.4], [90, 0.6], [140, 0.75], [70, 0.95]].forEach(([size, dist]) => flare.addElement(new THREE.LensflareElement(ring, size, dist, new THREE.Color(0.7, 0.85, 1))));
   flare.position.copy(center).addScaledVector(sunDirection, 5000);
   scene.add(flare);
-  // This circuit's own look (Monaco and Belgium keep the original scene)
+  // This circuit's own look (Monaco keeps the original scene)
   const themed = theme ? applyTheme(theme, {
     scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt: terrain.heightAt,
     horizon, mobile, flare, trees, ultra, clouds: scene.children.filter((o) => o.userData.cloud),
@@ -276,7 +276,22 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   if (ultra) {
     try { pipeline = ultraPipeline(renderer, scene, camera, { night: themed.night }); } catch (e) { console.warn("Ultra graphics unavailable", e); }
   }
-  let fpsT = 0; let fpsFrames = 0; let fpsChecked = false;
+  // Smoothness: every 3 s of racing, if frames drop, first turn off the heavy
+  // Ultra effects, then lower the resolution step by step (never below 1x).
+  let perfStart = 0; let perfFrames = 0; let pipelineLight = false;
+  const adaptPerf = () => {
+    if (phase !== "run" || document.hidden) { perfStart = 0; return; }
+    const t = performance.now();
+    if (!perfStart) { perfStart = t; perfFrames = 0; return; }
+    perfFrames += 1;
+    if (t - perfStart < 3000) return;
+    const fps = (perfFrames * 1000) / (t - perfStart);
+    perfStart = t; perfFrames = 0;
+    if (fps >= (mobile ? 42 : 52)) return;
+    if (pipeline && !pipelineLight) { pipeline.lighter(); pipelineLight = true; say("Graphics eased for smoothness"); return; }
+    const ratio = renderer.getPixelRatio();
+    if (ratio > 1.05) { renderer.setPixelRatio(Math.max(1, ratio * 0.85)); resize(); }
+  };
 
   // Tyre smoke and dust
   const smokeTex = softTexture(0.9);
@@ -1835,6 +1850,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       look = pos.clone().addScaledVector(fwd, 14).add(new THREE.Vector3(0, 0.9, 0));
     }
     camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 10));
+    // Never let the camera dip into the road or a hillside (over crests, down steep hills)
+    if (phase !== "intro" && camMode !== "cockpit") {
+      const behind = Math.max(road.posAt(pc.along - 6, 0).y, road.posAt(pc.along - 3, 0).y);
+      const floor = (Math.abs(behind - pc.y) < 12 ? Math.max(behind, pc.y) : pc.y) + 0.9;
+      if (camPos.y < floor) camPos.y = floor;
+    }
     camera.position.copy(camPos);
     if (shake > 0) {
       camera.position.x += (Math.random() - 0.5) * shake * 0.25;
@@ -1907,12 +1928,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     }
     if (pipeline) {
       pipeline.render();
-      // After a few seconds of racing, step down if the laptop is struggling
-      if (!fpsChecked && phase === "run") {
-        fpsT += dt; fpsFrames += 1;
-        if (fpsT > 4) { fpsChecked = true; if (fpsFrames / fpsT < 32) { pipeline.lighter(); say("Graphics eased for smoothness"); } }
-      }
     } else renderer.render(scene, camera);
+    adaptPerf();
     frame = requestAnimationFrame(tick);
   };
 
