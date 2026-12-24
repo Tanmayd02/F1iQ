@@ -438,21 +438,59 @@ export function buildTerrain(points, grassMap) {
   return { mesh, heightAt };
 }
 
-export function buildTrees(points, heightAt, count) {
+// Tree shapes: layered, slightly irregular crowns, darker underneath and inside
+function shadeCrown(geo, seed) {
+  const p = geo.attributes.position; const n = p.count;
+  geo.computeBoundingBox();
+  const { min, max } = geo.boundingBox;
+  const colors = new Float32Array(n * 3);
+  let r = seed;
+  const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
+  for (let i = 0; i < n; i += 1) {
+    const x = p.getX(i); const y = p.getY(i); const z = p.getZ(i);
+    const j = 1 + (rand() - 0.5) * 0.16;
+    p.setXYZ(i, x * j, y + (rand() - 0.5) * 0.25, z * j);
+    const h = (y - min.y) / Math.max(0.001, max.y - min.y);
+    const k = 0.55 + 0.45 * h; // darker at the bottom, like self-shadowing
+    colors[i * 3] = k; colors[i * 3 + 1] = k; colors[i * 3 + 2] = k;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+function pineShape() {
+  const layers = [];
+  for (let k = 0; k < 5; k += 1) {
+    const r = 3.4 - k * 0.62; const h = 4.2 - k * 0.35;
+    layers.push(new THREE.ConeGeometry(r, h, 11, 1, true).translate(0, -4.5 + k * 2.3, 0));
+  }
+  return shadeCrown(THREE.mergeGeometries(layers.map((g) => g.toNonIndexed ? g : g)), 7);
+}
+function broadShape() {
+  const blobs = [[0, 0.6, 0, 3.4], [2.2, -0.2, 0.6, 2.6], [-2.0, 0, -0.8, 2.7], [0.4, -0.4, 2.1, 2.5], [-0.6, -0.1, -2.2, 2.4], [0.3, 2.3, -0.2, 2.3]];
+  return shadeCrown(THREE.mergeGeometries(blobs.map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, 2).translate(x, y, z))), 11);
+}
+
+export function buildTrees(points, heightAt, count, { classic = false } = {}) {
   const group = new THREE.Group();
   let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
   for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
   const pad = 320;
-  const leaf = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true });
-  const pine = new THREE.ConeGeometry(3.2, 12, 8);
-  const pine2 = new THREE.ConeGeometry(2.4, 7, 8).translate(0, 4.5, 0);
-  const pineGeom = THREE.mergeGeometries([pine, pine2]);
-  const broad = new THREE.IcosahedronGeometry(4.2, 1);
-  const crowns = [
-    new THREE.InstancedMesh(pineGeom, leaf, count),
-    new THREE.InstancedMesh(broad, leaf, count),
+  // classic: the original simple trees (kept for Monaco, which stays as it was)
+  const leaf = classic
+    ? new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, flatShading: true })
+    : new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.92, vertexColors: true });
+  const crowns = classic ? [
+    new THREE.InstancedMesh(THREE.mergeGeometries([new THREE.ConeGeometry(3.2, 12, 8), new THREE.ConeGeometry(2.4, 7, 8).translate(0, 4.5, 0)]), leaf, count),
+    new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), leaf, count),
+  ] : [
+    new THREE.InstancedMesh(pineShape(), leaf, count),
+    new THREE.InstancedMesh(broadShape(), leaf, count),
   ];
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.55, 4, 6), new THREE.MeshStandardMaterial({ color: "#5a3d24", roughness: 1 }), count);
+  const bark = new THREE.MeshStandardMaterial({ color: "#4d3520", roughness: 1 });
+  const trunkGeo = new THREE.CylinderGeometry(0.3, 0.55, 4, 7);
+  // One trunk set per kind, so thinning one kind of tree never leaves bare trunks
+  const trunks = [new THREE.InstancedMesh(trunkGeo, bark, count), new THREE.InstancedMesh(trunkGeo, bark, count)];
   const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const scale = new THREE.Vector3(); const at = new THREE.Vector3();
   const color = new THREE.Color();
   const placedOf = [0, 0];
@@ -477,19 +515,21 @@ export function buildTrees(points, heightAt, count) {
     const s = 0.75 + Math.random() * 0.7;
     const y = heightAt(x, z);
     q.setFromAxisAngle(up, Math.random() * Math.PI * 2);
-    scale.set(s, s * (kind ? 0.8 + Math.random() * 0.4 : 1), s);
-    m.compose(at.set(x, y + 2 * s, z), q, scale); trunks.setMatrixAt(placed, m);
+    scale.set(s, s * (kind ? 0.8 + Math.random() * 0.4 : classic ? 1 : 0.9 + Math.random() * 0.35), s);
+    m.compose(at.set(x, y + 2 * s, z), q, scale); trunks[kind].setMatrixAt(placedOf[kind], m);
     m.compose(at.set(x, y + (kind ? 7 : 9) * s, z), q, scale);
-    const mesh = crowns[kind];
-    mesh.setMatrixAt(placedOf[kind], m);
-    color.setHSL(kind ? 0.22 + Math.random() * 0.08 : 0.3 + Math.random() * 0.04, 0.45 + Math.random() * 0.2, kind ? 0.2 + Math.random() * 0.12 : 0.14 + Math.random() * 0.06);
-    mesh.setColorAt(placedOf[kind], color);
+    crowns[kind].setMatrixAt(placedOf[kind], m);
+    const lift = classic ? 0 : 0.03;
+    color.setHSL(kind ? 0.22 + Math.random() * 0.08 : 0.3 + Math.random() * 0.04, 0.45 + Math.random() * 0.2, kind ? 0.2 + lift + Math.random() * 0.12 : 0.14 + lift + Math.random() * 0.06);
+    crowns[kind].setColorAt(placedOf[kind], color);
     placedOf[kind] += 1;
     placed += 1;
   }
-  crowns.forEach((c, i) => { c.count = placedOf[i]; c.castShadow = true; if (c.instanceColor) c.instanceColor.needsUpdate = true; });
-  trunks.count = placed;
-  group.add(...crowns, trunks);
+  crowns.forEach((c, i) => { c.count = placedOf[i]; c.castShadow = true; c.receiveShadow = !classic; if (c.instanceColor) c.instanceColor.needsUpdate = true; });
+  trunks.forEach((t, i) => { t.count = placedOf[i]; });
+  // Children: [pine crowns, broadleaf crowns, pine trunks, broadleaf trunks]
+  group.add(...crowns, ...trunks);
+  group.userData.syncTrunks = () => { trunks[0].count = crowns[0].count; trunks[1].count = crowns[1].count; };
   return group;
 }
 
@@ -537,8 +577,8 @@ export function interp(xs, ys, x) {
 /** WebGL renderer with the same look on phones and computers. */
 export function createRenderer(canvas, mobile) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  // Full sharpness on phones (their screens run at 3x), capped to keep it smooth.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 2.5 : 2));
+  // Phones start at 2x (sharp on a 3x screen, far lighter than 3x); the race game lowers it further if frames drop.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
