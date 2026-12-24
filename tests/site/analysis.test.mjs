@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { alignLaps, gapTrace, miniSectors, rulerLap } from "../../site/js/analysis/laps.js";
-import { lineCrossings, passed, positionAt, stackTags } from "../../site/js/analysis/motion.js";
+import { lineCrossings, passed, positionAt, raceFinish, stackTags } from "../../site/js/analysis/motion.js";
 import { pitPath } from "../../site/js/analysis/pitpath.js";
 import { quantile, qualiGap } from "../../site/js/analysis/stats.js";
 import { spreadLabels } from "../../site/js/charts.js";
@@ -84,4 +84,16 @@ test("the pit lane is read from real stops, and ignores a stop where the feed lo
   assert.ok(lane.every(([px, pz]) => px > 750 && px < 1250 && pz > 6 && pz <= 16));
   assert.ok(lane.at(-1)[0] - lane[0][0] > 300);
   assert.equal(pitPath(replay, [], points), null);
+});
+
+test("a race ends on the official result, and lapped cars finish too", () => {
+  const crossings = { WIN: [90, 180, 270], SEC: [91, 181, 271], LAP: [100, 275], OUT: [95] };
+  const results = [["SEC", 3, "Finished"], ["WIN", 3, "Finished"], ["LAP", 2, "Lapped"], ["OUT", 1, "Retired"]].map(([driver_code, laps, status]) => ({ driver_code, laps, status }));
+  const end = raceFinish(results, crossings, 400);
+  assert.equal(end.distance, 3);
+  assert.equal(end.finished("LAP", 272), false);
+  assert.equal(end.finished("LAP", 276), true);
+  assert.equal(end.finished("OUT", 390), false);
+  assert.deepEqual([end.official(272), end.official(276)], [false, true]);
+  assert.ok(end.place("SEC") < end.place("WIN"), "a time penalty decided the order");
 });

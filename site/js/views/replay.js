@@ -1,7 +1,7 @@
 import { load, esc } from "../data.js";
 import { cleanup, onResize } from "../lifecycle.js";
 import { canRecord, startRecording } from "../video.js";
-import { lineCrossings, passed, positionAt, stackTags } from "../analysis/motion.js";
+import { lineCrossings, passed, positionAt, raceFinish, stackTags } from "../analysis/motion.js";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
 
@@ -66,7 +66,8 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   target.innerHTML = '<div class="loading">Loading car positions…</div>';
   const replay = await load(`${season}/${String(round).padStart(2, "0")}/replay.json`);
   if (!isCurrent()) return;
-  const totalLaps = race.strategy?.laps || Math.max(...Object.values(replay.lap_ends).map((l) => l.length));
+  // The result knows the distance. The timing feed adds the lap back to the pits at some races.
+  const totalLaps = Math.max(0, ...(race.results.race || []).map((r) => r.laps || 0)) || race.strategy?.laps || Math.max(...Object.values(replay.lap_ends).map((l) => l.length));
   const codes = Object.keys(replay.cars);
   const grid = Object.fromEntries((race.results.race || []).map((r) => [r.driver_code, r.grid_position || 99]));
   const color = (code) => race.drivers[code]?.color || "#888";
@@ -221,6 +222,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   };
 
   const crossings = Object.fromEntries(codes.map((code) => [code, lineCrossings(replay.lap_ends[code])]));
+  const finish = raceFinish(race.results.race, crossings, replay.end);
   const lapsCompleted = (code, time) => {
     const count = passed(crossings[code], time);
     return [count, count ? crossings[code][count - 1] : null];
@@ -239,10 +241,10 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
       const pos = positionAt(car, replay.step, t);
       const [laps, lastEnd] = lapsCompleted(code, t);
       const lastSample = car.t0 + (car.x.length - 1) * replay.step;
-      const finished = laps >= totalLaps;
+      const finished = finish.finished(code, t);
       // A car that has stopped completing laps (retired, or never started) is out.
       const stoppedLapping = !redFlag && t > raceStart + 120 && (lastEnd == null ? laps === 0 : t - lastEnd > 3 * lastLapTime(code, laps) + 60);
-      const out = !pos || (t > lastSample - 1 && !finished) || (!finished && stoppedLapping);
+      const out = !finished && (!pos || t > lastSample - 1 || stoppedLapping || finish.official(t));
       let fraction = 0;
       if (pos) {
         const index = nearestIndex(trackX, trackY, pos[0], pos[1]);
@@ -250,16 +252,18 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
         if (lastEnd != null && t - lastEnd < 6 && fraction > 0.75) fraction = 0;
         if (lastEnd == null && t < raceStart + 10) fraction = 0;
       }
-      const progress = finished ? totalLaps + 1 - (lastEnd || 0) / 1e6 : laps + fraction;
+      // Lapped cars finish behind everyone on the lead lap, in the order they cross the line.
+      const progress = finished ? laps - (lastEnd || 0) / 1e8 : laps + fraction;
       return { code, pos, laps, progress, out, finished };
     });
     if (t < raceStart) rows.sort((a, b) => (grid[a.code] || 99) - (grid[b.code] || 99));
+    else if (finish.official(t)) rows.sort((a, b) => finish.place(a.code) - finish.place(b.code));
     else rows.sort((a, b) => (a.out - b.out) || (b.progress - a.progress));
     const leader = rows[0];
     const leaderLap = leader ? lastLapTime(leader.code, leader.laps) : 90;
     rows.forEach((r) => {
       const diff = leader.progress - r.progress;
-      r.gapText = t < raceStart ? "" : r === leader ? "Leader" : r.out ? "OUT" : r.finished ? "Fin" : diff >= 1 ? `+${Math.floor(diff)}L` : `+${(diff * leaderLap).toFixed(1)}`;
+      r.gapText = t < raceStart ? "" : r === leader ? (r.finished ? "Winner" : "Leader") : r.out ? "OUT" : r.finished ? "Fin" : diff >= 1 ? `+${Math.floor(diff)}L` : `+${(diff * leaderLap).toFixed(1)}`;
       r.gapSeconds = diff * leaderLap;
     });
     return rows;
@@ -408,7 +412,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
       ctx.fillStyle = color(r.code); ctx.fillRect(40, y + 4, 3, 12);
       ctx.fillStyle = "#fff"; ctx.fillText(r.code, 48, y + 14);
       ctx.textAlign = "right"; ctx.font = "600 11px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.7)";
-      ctx.fillText(r.gapText === "Leader" ? "LEADER" : r.gapText, tw - 16, y + 14);
+      ctx.fillText(r === rows[0] ? r.gapText.toUpperCase() : r.gapText, tw - 16, y + 14);
       ctx.textAlign = "left"; ctx.globalAlpha = 1;
     });
   }
