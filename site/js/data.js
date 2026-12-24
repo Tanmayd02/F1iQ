@@ -39,7 +39,8 @@ export function raceTime(seconds) {
 
 export function signed(seconds, digits = 3) {
   if (seconds == null || Number.isNaN(seconds)) return "–";
-  return `${seconds >= 0 ? "+" : "−"}${Math.abs(seconds).toFixed(digits)}`;
+  const size = Math.abs(seconds).toFixed(digits);
+  return `${seconds >= 0 || Number(size) === 0 ? "+" : "−"}${size}`;
 }
 
 export const num = (value, digits = 0) => (value == null || Number.isNaN(value) ? "–" : Number(value).toFixed(digits));
@@ -95,3 +96,13 @@ export function median(values) {
   const mid = Math.floor(v.length / 2);
   return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
 }
+
+/** 2026-12-06 -> 6 Dec 2026 */
+export function niceDate(iso, year = true) {
+  if (!iso) return "";
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+}
+
+const SHORT_TEAMS = { "RB F1 Team": "Racing Bulls", "Alpine F1 Team": "Alpine", "Haas F1 Team": "Haas", "Cadillac F1 Team": "Cadillac", "Red Bull Racing": "Red Bull", "Kick Sauber": "Sauber", "Audi F1 Team": "Audi" };
+/** Team names as people say them; the results feed uses entry-list names. */
+export const teamName = (name) => SHORT_TEAMS[name] || name || "";

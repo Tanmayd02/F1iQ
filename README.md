@@ -145,8 +145,10 @@ python -m http.server 8000 --directory site
 
 Then open http://localhost:8000. Pages:
 
-- **Season**: standings (Grand Prix + Sprint points), championship progression, teammate
-  head-to-head, calendar.
+- **Home**: the champion or current leader, the last race, championship progression (points or gap to the
+  leader), standings, teammate battles and the calendar.
+- **Analysis**: the season in one page: a pace map (qualifying against race speed), which teams found speed,
+  every result in a grid, places won and lost, pit crews and teammate qualifying gaps.
 - **Drivers** and **Teams**: the current grid and every driver and team since 1950, with
   career stats, records and fun facts worked out from the results, a Wikipedia bio and
   photo, and (for teams) a 3D car in the team's colours. Each driver also has a
@@ -175,12 +177,20 @@ Then open http://localhost:8000. Pages:
   video recording, plus a whole-season **head-to-head** (qualifying gap, race pace, tyre wear).
 - **History**: every season since 1950 with podiums, poles and final standings.
 - **What if?**: change any race's top ten and see the championship change.
-- **Race**: results, lap times, positions, gaps, tyres and pit stops, sectors and speed traps,
+- **Search** (`/` or Ctrl+K): any driver, team, race or season.
+- **Race**: results and how the race was won, lap times, positions, gaps, tyres and pit stops, sectors and speed traps,
   weather, **3D view** (every car on the real track with elevation; TV, chase, onboard
   with a live dashboard, helicopter and free cameras), **race replay** (all cars on the
   track map, zoom and pan, click a lap on any chart to jump there), and the
   **strategy simulator** (try your own stints, add a safety car, or let it find the fastest
   strategy, or drag pit stops on a timeline; the model is fitted from that race's lap times).
+
+The sums behind the analysis pages are in `site/js/analysis/` and have no page code in them, so they can be tested:
+
+- `laps.js` lines up qualifying laps. The feed gives speed a few times a second, and adding it up into distance
+  drifts by dozens of metres, so laps are pinned to the official sector times and then to each corner.
+- `stats.js` has pace, tyre wear, race trace and race story numbers. Qualifying gaps always compare the same part of qualifying.
+- `motion.js` turns once-a-second car positions into smooth movement for the replay and the 3D view.
 
 ## Publish To GitHub Pages
 

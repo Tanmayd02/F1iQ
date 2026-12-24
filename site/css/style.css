@@ -356,7 +356,7 @@ tr:hover td { background: rgba(255, 255, 255, 0.02); }
 .season-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 12px; }
 .season-card { display: block; text-decoration: none; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; transition: transform .15s; }
 .season-card .year { font-size: 26px; font-weight: 900; font-style: italic; color: var(--accent); }
-.season-card .champ { font-weight: 700; }
+.season-card .sc-champ { font-weight: 700; }
 .small { font-size: 12px; }
 input.search { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; min-width: 240px; color: var(--text); }
 th.sorted { color: var(--text); }

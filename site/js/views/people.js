@@ -1,5 +1,5 @@
 // Driver and team pages: the current grid, all-time tables, and full profiles.
-import { load, esc, num } from "../data.js";
+import { load, esc, num, teamName as shortTeam } from "../data.js";
 import { lineChart } from "../charts.js";
 import { onResize } from "../lifecycle.js";
 import { wikiProfile, wikiThumbs, photoCredit } from "../wiki.js";
@@ -100,8 +100,8 @@ export async function renderDriversIndex(app, { season, isCurrent }) {
         <div class="pc-body">
           <div class="pc-pos">P${s.standing_position} · ${num(s.total_points)} pts</div>
           <div class="pc-name">${flag(person?.nationality)} ${esc(info.name || s.full_name)}</div>
-          <div class="pc-team">${esc(info.team || s.team_name || "")}</div>
-          ${person ? `<div class="pc-stats"><span><b>${person.wins}</b> wins</span><span><b>${person.podiums}</b> podiums</span><span><b>${person.titles}</b> titles</span></div>` : ""}
+          <div class="pc-team">${esc(shortTeam(info.team || s.team_name))}</div>
+          ${person ? `<div class="pc-stats"><span><b>${person.wins}</b> win${person.wins === 1 ? "" : "s"}</span><span><b>${person.podiums}</b> podium${person.podiums === 1 ? "" : "s"}</span><span><b>${person.titles}</b> title${person.titles === 1 ? "" : "s"}</span></div>` : ""}
         </div>
       </a>`).join("")}</div>
     <div class="panel" style="margin-top:20px"><h2>All-time drivers</h2><div id="all"></div>
@@ -212,9 +212,9 @@ export async function renderTeamsIndex(app, { season, isCurrent }) {
         <div class="tc-livery"><span></span><span></span><span></span></div>
         <div class="tc-body">
           <div class="pc-pos">P${t.standing_position} · ${num(t.total_points)} pts</div>
-          <div class="pc-name">${esc(t.team_name)}</div>
+          <div class="pc-name">${esc(shortTeam(t.team_name))}</div>
           <div class="pc-team">${drivers.map((d) => esc(d.name)).join(" · ")}</div>
-          ${team ? `<div class="pc-stats"><span><b>${team.titles}</b> titles</span><span><b>${team.wins}</b> wins</span><span>since <b>${team.first_season}</b></span></div>` : ""}
+          ${team ? `<div class="pc-stats"><span><b>${team.titles}</b> title${team.titles === 1 ? "" : "s"}</span><span><b>${team.wins}</b> win${team.wins === 1 ? "" : "s"}</span><span>since <b>${team.first_season}</b></span></div>` : ""}
         </div>
       </a>`).join("")}</div>
     <div class="panel" style="margin-top:20px"><h2>All-time teams</h2><div id="all"></div></div>`;

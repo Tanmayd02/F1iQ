@@ -118,9 +118,9 @@ export function renderStrategy({ race, target }) {
       <p class="note">Fitted from this race's clean laps. Lap time = driver's typical pace + compound pace + tyre wear × tyre age − fuel burn (${model.fuel_s_per_lap}s a lap) + a tyre cliff past the longest stint anyone ran. Each stop costs ${model.pit_loss_s.toFixed(1)} s in the pit lane${model.sc_pit_loss_s ? ` (${model.sc_pit_loss_s.toFixed(1)} s under a safety car)` : ""}. It ignores traffic, track position and weather changes, so treat it as a what-if, not a prediction. Dry races need two different compounds.</p></div>`;
 
   const drawModel = () => {
-    target.querySelector("#model").innerHTML = `<table><thead><tr><th>Compound</th><th class="num">Pace vs typical lap</th><th class="num">Wear per lap</th><th class="num">Longest stint</th><th class="num">Clean laps used</th></tr></thead><tbody>
+    target.querySelector("#model").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Compound</th><th class="num">Pace vs typical lap</th><th class="num">Wear per lap</th><th class="num">Longest stint</th><th class="num">Clean laps used</th></tr></thead><tbody>
       ${Object.entries(model.compounds).map(([c, m]) => `<tr><td>${tyreBadge(c)} ${c}</td><td class="num">${signed(m.offset)}</td><td class="num">${signed(m.deg)}</td><td class="num">${m.max_stint}</td><td class="num">${m.laps_used}</td></tr>`).join("")}
-      </tbody></table>`;
+      </tbody></table></div>`;
   };
 
   const drawStints = () => {
@@ -129,7 +129,7 @@ export function renderStrategy({ race, target }) {
         <span class="muted" style="width:56px">Stint ${i + 1}</span>
         <select data-i="${i}" class="compound">${compounds.map((c) => `<option ${c === s.compound ? "selected" : ""}>${c}</option>`).join("")}</select>
         <input type="number" data-i="${i}" class="laps" min="1" max="${model.laps}" value="${s.laps}"> laps
-        <span class="tyre ${s.compound[0]}"></span>
+        ${tyreBadge(s.compound)}
         ${stints.length > 1 ? `<button class="btn remove" data-i="${i}">✕</button>` : ""}
       </div>`).join("");
     target.querySelectorAll(".compound").forEach((el) => el.addEventListener("change", () => { stints[+el.dataset.i].compound = el.value; update(); }));
@@ -210,9 +210,9 @@ export function renderStrategy({ race, target }) {
 
     const realLaps = race.sessions.race?.laps[driver];
     const series = [
-      { name: "Your strategy", color: "#3d7bff", xs: mine.laps.map((l) => l.lap), ys: mine.laps.map((l) => l.time), extra: mine.laps.map((l) => `${l.compound[0]} ${l.age}L`) },
+      { name: "Your strategy", color: "#ffd23f", width: 2.5, xs: mine.laps.map((l) => l.lap), ys: mine.laps.map((l) => l.time), extra: mine.laps.map((l) => `${l.compound[0]} ${l.age}L`) },
     ];
-    if (actualSim) series.push({ name: "Real strategy (model)", color: "#8d95a8", dashed: true, xs: actualSim.laps.map((l) => l.lap), ys: actualSim.laps.map((l) => l.time) });
+    if (actualSim) series.push({ name: "Real strategy (model)", color: "#a9b6d6", dashed: true, xs: actualSim.laps.map((l) => l.lap), ys: actualSim.laps.map((l) => l.time) });
     if (realLaps) series.push({ name: "Real lap times", color: race.drivers[driver]?.color || "#4fc3f7", xs: realLaps.lap, ys: realLaps.time });
     const times = mine.laps.map((l) => l.time).sort((x, y) => x - y);
     lineChart(target.querySelector("#chart"), series, {
