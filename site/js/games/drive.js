@@ -15,7 +15,7 @@ import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
-import { loadRealCars, realCar } from "../scene3d/realcars.js";
+import { loadRealCars, realCar, loadClassicCars, classicCar } from "../scene3d/realcars.js";
 import { currentSession, openSession, savedSession } from "./multiplayer.js";
 import { MAX_PLAYERS, SEND_EVERY, cleanCode, cleanGrid, cleanRules, followCar, followRival, makeGrid, packCar, packRival, unpackCar, unpackRival } from "./netplay.js";
 
@@ -103,7 +103,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "", gfx: "ultra" };
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "", gfx: "ultra", era: "2026" };
   try {
     const saved = JSON.parse(localStorage.getItem(storeKey) || "{}");
     // Driving aids now start off; earlier saved settings had them on by default
@@ -161,7 +161,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         <div class="stage-tools ghost-tools"><button class="tool" id="t-snd" title="Sound on or off">🔊</button><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button><button class="tool" id="t-menu" title="Menu">☰</button></div>
       </div>
       <div id="garage"></div>
-      <p class="muted small">On computers the cars are 2026 models by <a href="https://sketchfab.com/Tyler_Dave" target="_blank" rel="noopener">Dave Love</a> (Ferrari, Haas) and <a href="https://sketchfab.com/sohyalebret" target="_blank" rel="noopener">kevin</a> (Audi, repainted for the other teams), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified for the game.</p>
+      <p class="muted small">On computers the cars are models by <a href="https://sketchfab.com/Tyler_Dave" target="_blank" rel="noopener">Dave Love</a> (Ferrari, Haas, Cadillac and the 2010 cars), <a href="https://sketchfab.com/sohyalebret" target="_blank" rel="noopener">kevin</a> (Audi) and <a href="https://sketchfab.com/abuhossain844" target="_blank" rel="noopener">Abu Saif</a> (Red Bull, Aston Martin; painted here, and repainted for teams without a model), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified for the game.</p>
       <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). To race your friends, pick <b>Race friends online</b> and send them the link or the race code. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
     </div>`;
   const stage = target.querySelector("#stage");
@@ -177,13 +177,15 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   };
   const p = pad2(round);
-  const [race, track3d, qualiData, makeCar, realTemplates] = await Promise.all([
+  const [race, track3d, qualiData, makeCar, realTemplates, classicStart] = await Promise.all([
     load(`${season}/${p}/race.json`),
     load(`${season}/${p}/track3d.json`).catch(() => null),
     load(`${season}/${p}/quali.json`).catch(() => null),
     carFactory(),
     mobile ? null : loadRealCars(),
+    !mobile && settings.era === "2010" ? loadClassicCars() : null,
   ]);
+  let classicTemplates = classicStart;
   if (!isCurrent()) return;
   const laps = qualiData?.laps || {};
   const order = Object.keys(laps).sort((a, b) => laps[a].lap_time - laps[b].lap_time);
@@ -227,7 +229,9 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // A car model of your own from the Garage still comes first.
   const carFor = (code, compound, opts, isPlayer) => {
     const own = makeCar(scheme(code), compound, opts, isPlayer);
-    if (own.userData.custom || !realTemplates || !theme) return own;
+    if (own.userData.custom || !theme) return own;
+    if (settings.era === "2010" && classicTemplates) return classicCar(classicTemplates, race.drivers?.[code]?.team || "");
+    if (!realTemplates) return own;
     return realCar(realTemplates, race.drivers?.[code]?.team || "", scheme(code));
   };
   const ultra = !!theme && !mobile && settings.gfx !== "high";
@@ -867,6 +871,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
             ${option("s-cars", "Cars", [...(net ? [[0, "Just the players"]] : []), ...[6, 10, 20].map((n) => [n, String(n)])], net ? settings.onlineCars : settings.cars)}`}`}
             ${option("s-assist", "Driving aids", [["1", "On (brakes for corners, opens DRS)"], ["0", "Off"]], settings.assist ? "1" : "0")}
             ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : option("s-gfx", "Graphics", [["ultra", "Ultra (3D grass, shading, glow)"], ["high", "High (faster)"]], settings.gfx || "ultra")}
+            ${!mobile && theme ? option("s-era", "Car models", [["2026", "2026 cars"], ["2010", "2010 cars (classic)"]], settings.era || "2026") : ""}
           </div>
           <button class="d-menu-btn primary" data-view="apply">Save</button>
           <button class="d-menu-link" data-view="main">← Back</button>
@@ -894,7 +899,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       if (net) net.setRace({ track: btn.dataset.go });
       location.hash = `${route}${btn.dataset.go}`;
     }));
-    els.overlay.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", () => {
+    els.overlay.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", async () => {
       if (btn.dataset.view === "apply") {
         const v = (id) => els.overlay.querySelector(`#${id}`).value;
         if (net) {
@@ -905,7 +910,13 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         if (mobile) settings.steering = v("s-steer");
         const gfxBefore = settings.gfx;
         if (!mobile) settings.gfx = v("s-gfx");
+        if (!mobile && theme) settings.era = v("s-era");
         saveSettings();
+        if (settings.era === "2010" && !classicTemplates) {
+          btn.disabled = true; btn.textContent = "Loading the 2010 cars…";
+          classicTemplates = await loadClassicCars();
+          btn.disabled = false;
+        }
         // The graphics level shapes how the scene is built, so rebuild the page for it
         if (!mobile && theme && settings.gfx !== gfxBefore) { location.reload(); return; }
         if (net?.isHost) net.setRace({ rules: settings });
