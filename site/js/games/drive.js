@@ -235,7 +235,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     return realCar(realTemplates, race.drivers?.[code]?.team || "", scheme(code));
   };
   const ultra = !!theme && !mobile && settings.gfx !== "high";
-  const trees = buildTrees(points, terrain.heightAt, mobile ? 550 : ultra ? 3600 : 1800);
+  const trees = buildTrees(points, terrain.heightAt, Math.round((mobile ? 550 : ultra ? 3600 : 1800) * Math.min(2.2, Math.max(1, theme?.treeMul || 1))), { classic: !theme });
   scene.add(trees);
   await progressTo(62, "Filling the grandstands");
   decorate(trackGroup, points, track3d.corners, { mobile });
@@ -1852,9 +1852,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 10));
     // Never let the camera dip into the road or a hillside (over crests, down steep hills)
     if (phase !== "intro" && camMode !== "cockpit") {
-      const under = road.posAt(pc.along - 6, 0).y;
-      const ground = terrain.heightAt ? terrain.heightAt(camPos.x, camPos.z) : -Infinity;
-      const floor = Math.max(under, Number.isFinite(ground) ? ground : -Infinity) + 0.9;
+      const behind = Math.max(road.posAt(pc.along - 6, 0).y, road.posAt(pc.along - 3, 0).y);
+      const floor = (Math.abs(behind - pc.y) < 12 ? Math.max(behind, pc.y) : pc.y) + 0.9;
       if (camPos.y < floor) camPos.y = floor;
     }
     camera.position.copy(camPos);

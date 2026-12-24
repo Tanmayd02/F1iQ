@@ -79,6 +79,7 @@ function canvas(w, h, paint) {
 function trackDistance(points) {
   const cell = 60; const grid = new Map();
   points.forEach((p) => { const k = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); });
+  const sparse = points.filter((_, i) => i % 8 === 0);
   return (x, z) => {
     const cx = Math.floor(x / cell); const cz = Math.floor(z / cell); let best = Infinity;
     for (let r = 1; r <= 4 && best === Infinity; r += 1) {
@@ -86,7 +87,11 @@ function trackDistance(points) {
         for (const p of grid.get(`${cx + dx},${cz + dz}`) || []) best = Math.min(best, (p.x - x) ** 2 + (p.z - z) ** 2);
       }
     }
-    return best === Infinity ? 1e9 : Math.sqrt(best);
+    if (best !== Infinity) return Math.sqrt(best);
+    // Far from the track: measure against every 8th point, so heights that grow
+    // with distance (mountains, flattened desert) ramp smoothly instead of jumping
+    for (let i = 0; i < sparse.length; i += 1) best = Math.min(best, (sparse[i].x - x) ** 2 + (sparse[i].z - z) ** 2);
+    return Math.sqrt(best);
   };
 }
 
@@ -109,13 +114,16 @@ function windowTexture(style, night) {
     for (let y = 4; y < h; y += 10) {
       for (let x = 4; x < w; x += 10) {
         if (night) {
-          const on = Math.random() < (style === "neon" ? 0.75 : 0.55);
-          g.fillStyle = on ? (Math.random() < 0.8 ? "#ffd89a" : "#cfe4ff") : "#10151d";
+          // A minority of rooms lit, in warm and cool whites of different strengths
+          const on = Math.random() < (style === "neon" ? 0.38 : 0.3);
+          const k = 0.45 + Math.random() * 0.55;
+          const warm = Math.random() < 0.7;
+          g.fillStyle = on ? `rgb(${Math.round((warm ? 255 : 200) * k)},${Math.round((warm ? 210 : 225) * k)},${Math.round((warm ? 150 : 255) * k)})` : "#0b1017";
         } else {
           const v = Math.random() * 30;
           g.fillStyle = style === "old" ? `rgb(${120 + v},${100 + v},${80 + v})` : `rgb(${70 + v},${100 + v},${130 + v})`;
         }
-        g.fillRect(x, y, 7, 6);
+        if (night) g.fillRect(x + 1, y + 1, 5, 4); else g.fillRect(x, y, 7, 6);
       }
     }
     if (!night) { g.fillStyle = "rgba(255,255,255,0.08)"; for (let y = 0; y < h; y += 20) g.fillRect(0, y, w, 2); }
@@ -130,7 +138,7 @@ function buildSkyline(spec, center, radius, groundY, distTo, night, mobile) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   const mat = new THREE.MeshStandardMaterial({
     map: tex, roughness: night ? 0.8 : 0.25, metalness: night ? 0.1 : 0.55,
-    emissive: night ? "#ffffff" : "#000000", emissiveMap: night ? tex : null, emissiveIntensity: night ? 1.4 : 0,
+    emissive: night ? "#ffffff" : "#000000", emissiveMap: night ? tex : null, emissiveIntensity: night ? 1.1 : 0,
   });
   const parts = [];
   const neon = [];
@@ -230,7 +238,7 @@ function buildPalms(points, heightAt, distTo, count) {
 
 function buildFloodlights(points, night) {
   // Light towers every ~55 m on alternating sides, with glowing heads facing the track
-  const n = points.length; const poles = []; const heads = [];
+  const n = points.length; const poles = []; const heads = []; const frames = [];
   let along = 0; let next = 0; let side = 1;
   for (let i = 1; i < n; i += 1) {
     along += points[i].distanceTo(points[i - 1]);
@@ -241,16 +249,28 @@ function buildFloodlights(points, night) {
     const nx = -tz / l; const nz = tx / l;
     const off = side * 24;
     const x = points[i].x + nx * off; const z = points[i].z + nz * off; const y = points[i].y;
-    poles.push(new THREE.CylinderGeometry(0.16, 0.24, 16, 6).translate(x, y + 8, z));
-    const head = new THREE.BoxGeometry(3.2, 1.2, 0.4);
-    head.rotateY(Math.atan2(-nx * side, -nz * side));
-    head.translate(x - nx * side * 0.6, y + 16.2, z - nz * side * 0.6);
-    heads.push(head);
+    poles.push(new THREE.CylinderGeometry(0.16, 0.24, 16, 8).translate(x, y + 8, z));
+    // A dark lamp frame tilted down at the track, with six glowing lamps on its face
+    const yaw = Math.atan2(-nx * side, -nz * side);
+    const place = (geo, dz) => {
+      geo.translate(0, 0, dz);
+      geo.rotateX(0.5);
+      geo.rotateY(yaw);
+      geo.translate(x - nx * side * 0.3, y + 16.4, z - nz * side * 0.3);
+      return geo;
+    };
+    frames.push(place(new THREE.BoxGeometry(3.4, 1.5, 0.35), 0));
+    for (let r = 0; r < 2; r += 1) for (let c = 0; c < 3; c += 1) {
+      const lamp = new THREE.CylinderGeometry(0.42, 0.42, 0.08, 14).rotateX(Math.PI / 2);
+      lamp.translate((c - 1) * 1.08, (r - 0.5) * 0.7, 0);
+      heads.push(place(lamp, 0.2));
+    }
   }
   const g = new THREE.Group();
   if (!poles.length) return g;
   g.add(new THREE.Mesh(THREE.mergeGeometries(poles), new THREE.MeshStandardMaterial({ color: "#7d838c", metalness: 0.6, roughness: 0.4 })));
-  g.add(new THREE.Mesh(THREE.mergeGeometries(heads), new THREE.MeshStandardMaterial({ color: "#fffbe8", emissive: "#fffbe8", emissiveIntensity: night ? 3 : 0.6, roughness: 0.3 })));
+  g.add(new THREE.Mesh(THREE.mergeGeometries(frames), new THREE.MeshStandardMaterial({ color: "#2a2d33", metalness: 0.5, roughness: 0.5 })));
+  g.add(new THREE.Mesh(THREE.mergeGeometries(heads), new THREE.MeshStandardMaterial({ color: "#fff6dc", emissive: "#fff6dc", emissiveIntensity: night ? 2.2 : 0.35, roughness: 0.3 })));
   return g;
 }
 
@@ -604,7 +624,7 @@ export function applyTheme(theme, ctx) {
     }
     const keepPine = theme.trees !== "broad"; const keepBroad = theme.trees !== "pine";
     ctx.trees.children.forEach((m, i) => {
-      if (!m.isInstancedMesh) return;
+      if (!m.isInstancedMesh || i > 1) return;
       if (i === 0 && !keepPine) m.count = Math.round(m.count * 0.25);
       if (i === 1 && !keepBroad) m.count = Math.round(m.count * 0.25);
       if (theme.treeMul && theme.treeMul < 1) m.count = Math.round(m.count * theme.treeMul);
@@ -614,6 +634,7 @@ export function applyTheme(theme, ctx) {
         m.instanceColor.needsUpdate = true;
       }
     });
+    ctx.trees.userData.syncTrunks?.();
   }
 
   // Skyline, landmarks and floodlights
