@@ -212,15 +212,37 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   sun.shadow.camera.updateProjectionMatrix();
   if (!mobile) sun.shadow.mapSize.set(4096, 4096);
   sun.shadow.radius = 3;
+  const themeFor = circuitTheme(race);
   const points = trackPoints(track3d, 1);
   const trackGroup = buildTrack(points, track3d.corners);
   scene.add(trackGroup);
   await progressTo(35, "Shaping the hills");
-  const grassMap = canvasTexture(256, (ctx, size) => {
+  // Themed circuits get a finer grass texture with blades and clumps (also used
+  // as a bump map, so the ground catches the light); Monaco keeps the original.
+  const grassMap = themeFor ? canvasTexture(mobile ? 512 : 1024, (ctx, size) => {
+    ctx.fillStyle = "#d8d8d8"; ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 260; i += 1) {
+      const x = Math.random() * size; const y = Math.random() * size; const r = size * (0.02 + Math.random() * 0.06);
+      const v = 170 + Math.random() * 70;
+      ctx.fillStyle = `rgba(${v},${v},${v},0.35)`; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    const blades = mobile ? 26000 : 90000;
+    for (let i = 0; i < blades; i += 1) {
+      const x = Math.random() * size; const y = Math.random() * size;
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.2; const l = size * (0.004 + Math.random() * 0.01);
+      const v = Math.round(120 + Math.random() * 135);
+      ctx.strokeStyle = `rgb(${v},${v},${v})`; ctx.lineWidth = Math.max(1, size / 700);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
+    }
+  }) : canvasTexture(256, (ctx, size) => {
     noise(ctx, size, "#ffffff", 90, 12000);
     for (let i = 0; i < size; i += 32) { ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(0, i, size, 16); }
   });
   const terrain = buildTerrain(points, grassMap);
+  if (themeFor) {
+    const tm = terrain.mesh.material;
+    tm.bumpMap = grassMap; tm.bumpScale = 1.2; tm.needsUpdate = true;
+  }
   scene.add(terrain.mesh);
   await progressTo(50, "Planting trees");
   // Laptops get "Ultra" graphics on the circuits with their own look (every one but Monaco)
@@ -512,13 +534,24 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     };
     teams.forEach((team, i) => { garageAlong[team] = first + i * per; });
     const roofMat = new THREE.MeshStandardMaterial({ color: "#c9ced8", roughness: 0.6, metalness: 0.2 });
+    // The garage block's ends: dark glass above, grey cladding panels below (not plain white)
+    const sideMat = themeFor ? new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35, map: (() => {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 192; const g = c.getContext("2d");
+      g.fillStyle = "#8d949f"; g.fillRect(0, 0, 256, 192);
+      for (let x = 0; x < 256; x += 32) { g.fillStyle = "#7d848f"; g.fillRect(x, 60, 2, 132); }
+      for (let y = 92; y < 192; y += 34) { g.fillStyle = "#7d848f"; g.fillRect(0, y, 256, 2); }
+      g.fillStyle = "#223247"; g.fillRect(0, 0, 256, 56);
+      for (let x = 0; x < 256; x += 32) { g.fillStyle = "rgba(255,255,255,.14)"; g.fillRect(x + 2, 4, 28, 48); }
+      g.fillStyle = "#5b6270"; g.fillRect(0, 56, 256, 4);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+    })() }) : roofMat;
     teams.forEach((team, i) => {
       const code = order.find((c) => race.drivers?.[c]?.team === team);
       const color = livery(team, race.drivers?.[code]?.color || "#888").base;
       const d = first + i * per;
       const q = road.posAt(d, pitSide * 20.5);
       const front = new THREE.MeshStandardMaterial({ map: garageTex(team, color), roughness: 0.55 });
-      const box = new THREE.Mesh(new THREE.BoxGeometry(per - 0.4, 9, 10), [roofMat, roofMat, roofMat, roofMat, front, front]);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(per - 0.4, 9, 10), [sideMat, sideMat, roofMat, roofMat, front, front]);
       box.position.set(q.x, q.y + 4.5, q.z);
       box.rotation.y = q.heading + (pitSide > 0 ? Math.PI / 2 : -Math.PI / 2);
       box.castShadow = true; box.receiveShadow = true;

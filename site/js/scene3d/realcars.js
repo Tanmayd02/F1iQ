@@ -119,7 +119,8 @@ const CARS_2010 = [
   ["car05", /^(?!.*racing bulls).*red bull/i, "Red Bull RB6"],
   ["car07", /mclaren/i, "McLaren MP4-25"],
   ["car11", /ferrari/i, "Ferrari F10"],
-  ["car06", /mercedes/i, "Mercedes MGP W01"],
+  // The pack's Mercedes (car06) has no engine cover or sidepods, so Mercedes drives the silver McLaren
+  ["car07", /mercedes/i, "McLaren MP4-25 (for Mercedes)"],
   ["car12", /williams/i, "Williams FW32"],
   ["car04", /alpine|renault/i, "Renault R30"],
   ["car09", /aston|force india|racing point/i, "Force India VJM03"],
