@@ -5,7 +5,7 @@ import { load, esc, lapTime, pad2 } from "../data.js";
 import { cleanup, onResize } from "../lifecycle.js";
 import { livery } from "../liveries.js";
 import { skyAndLight, decorate } from "../scene3d/scenery.js";
-import { circuitTheme, applyTheme } from "../scene3d/themes.js";
+import { circuitTheme, applyTheme, ultraPipeline } from "../scene3d/themes.js";
 import { asphaltTexture, createRenderer, contactShadow, buildHorizon, canvasTexture, noise, trackPoints, buildTrack, buildTerrain, buildTrees, interp, labelSprite } from "../scene3d/world.js";
 import { accel } from "./ghostcore.js";
 import { prepareTrack, newCar, stepCar, progress, drsZones, inZone, botInput } from "./drivecore.js";
@@ -15,6 +15,7 @@ import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
+import { loadRealCars, realCar } from "../scene3d/realcars.js";
 import { currentSession, openSession, savedSession } from "./multiplayer.js";
 import { MAX_PLAYERS, SEND_EVERY, cleanCode, cleanGrid, cleanRules, followCar, followRival, makeGrid, packCar, packRival, unpackCar, unpackRival } from "./netplay.js";
 
@@ -102,7 +103,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "" };
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "", gfx: "ultra" };
   try {
     const saved = JSON.parse(localStorage.getItem(storeKey) || "{}");
     // Driving aids now start off; earlier saved settings had them on by default
@@ -160,6 +161,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         <div class="stage-tools ghost-tools"><button class="tool" id="t-snd" title="Sound on or off">🔊</button><button class="tool" id="t-cam" title="Next camera">🎥</button><button class="tool" id="t-fs" title="Full screen">⛶</button><button class="tool" id="t-menu" title="Menu">☰</button></div>
       </div>
       <div id="garage"></div>
+      <p class="muted small">On computers the cars are 2026 models by <a href="https://sketchfab.com/Tyler_Dave" target="_blank" rel="noopener">Dave Love</a> (Ferrari, Haas) and <a href="https://sketchfab.com/sohyalebret" target="_blank" rel="noopener">kevin</a> (Audi, repainted for the other teams), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified for the game.</p>
       <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). To race your friends, pick <b>Race friends online</b> and send them the link or the race code. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
     </div>`;
   const stage = target.querySelector("#stage");
@@ -175,11 +177,12 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   };
   const p = pad2(round);
-  const [race, track3d, qualiData, makeCar] = await Promise.all([
+  const [race, track3d, qualiData, makeCar, realTemplates] = await Promise.all([
     load(`${season}/${p}/race.json`),
     load(`${season}/${p}/track3d.json`).catch(() => null),
     load(`${season}/${p}/quali.json`).catch(() => null),
     carFactory(),
+    mobile ? null : loadRealCars(),
   ]);
   if (!isCurrent()) return;
   const laps = qualiData?.laps || {};
@@ -218,7 +221,17 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const terrain = buildTerrain(points, grassMap);
   scene.add(terrain.mesh);
   await progressTo(50, "Planting trees");
-  const trees = buildTrees(points, terrain.heightAt, mobile ? 550 : 1800);
+  // Laptops get "Ultra" graphics on the circuits with their own look (not Monaco or Belgium)
+  const theme = circuitTheme(race);
+  // Detailed 2026 car models on computers (not at Monaco or Spa, which stay as they were).
+  // A car model of your own from the Garage still comes first.
+  const carFor = (code, compound, opts, isPlayer) => {
+    const own = makeCar(scheme(code), compound, opts, isPlayer);
+    if (own.userData.custom || !realTemplates || !theme) return own;
+    return realCar(realTemplates, race.drivers?.[code]?.team || "", scheme(code));
+  };
+  const ultra = !!theme && !mobile && settings.gfx !== "high";
+  const trees = buildTrees(points, terrain.heightAt, mobile ? 550 : ultra ? 3600 : 1800);
   scene.add(trees);
   await progressTo(62, "Filling the grandstands");
   decorate(trackGroup, points, track3d.corners, { mobile });
@@ -251,11 +264,15 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   flare.position.copy(center).addScaledVector(sunDirection, 5000);
   scene.add(flare);
   // This circuit's own look (Monaco and Belgium keep the original scene)
-  const theme = circuitTheme(race);
   const themed = theme ? applyTheme(theme, {
     scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt: terrain.heightAt,
-    horizon, mobile, flare, trees, clouds: scene.children.filter((o) => o.userData.cloud),
+    horizon, mobile, flare, trees, ultra, clouds: scene.children.filter((o) => o.userData.cloud),
   }) : null;
+  let pipeline = null;
+  if (ultra) {
+    try { pipeline = ultraPipeline(renderer, scene, camera, { night: themed.night }); } catch (e) { console.warn("Ultra graphics unavailable", e); }
+  }
+  let fpsT = 0; let fpsFrames = 0; let fpsChecked = false;
 
   // Tyre smoke and dust
   const smokeTex = softTexture(0.9);
@@ -687,7 +704,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const laneOf = (k) => (k % 2 === 0 ? GRID_LANE : -GRID_LANE);
     // Player
     const pCar = newCar(road, slotAlong(playerSlot), slotLane(playerSlot), 0);
-    const pModel = makeCar(scheme(settings.team), "#e10600", { number: race.drivers?.[settings.team]?.number }, true);
+    const pModel = carFor(settings.team, "#e10600", { number: race.drivers?.[settings.team]?.number }, true);
     pModel.add(contactShadow());
     scene.add(pModel); carObjects.push(pModel);
     wet = plan ? plan.wet : quali ? null : buildWeather(); wetNow = wet ? wet[1] : 0;
@@ -700,7 +717,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const k = slotOf(i);
       const lap = laps[code];
       const L = lap.d[lap.d.length - 1];
-      const model = makeCar(scheme(code), "#e8e8e8", { number: race.drivers?.[code]?.number, lod: "high" }, false);
+      const model = carFor(code, "#e8e8e8", { number: race.drivers?.[code]?.number, lod: "high" }, false);
       if (quali) {
         // The ghost: see-through, casts no shadow
         model.traverse((m) => {
@@ -726,7 +743,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const team = laps[p.team] ? p.team : order[0];
       const car = newCar(road, slotAlong(k), slotLane(k), 0);
       car.progress = progress(car, road);
-      const model = makeCar(scheme(team), "#e8e8e8", { number: race.drivers?.[team]?.number, lod: "high" }, false);
+      const model = carFor(team, "#e8e8e8", { number: race.drivers?.[team]?.number, lod: "high" }, false);
       model.add(contactShadow());
       const tag = labelSprite(p.name.length > 6 ? `${p.name.slice(0, 5)}…` : p.name, "#ffd400");
       tag.material.sizeAttenuation = true; tag.material.depthTest = true;
@@ -849,7 +866,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
             ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
             ${option("s-cars", "Cars", [...(net ? [[0, "Just the players"]] : []), ...[6, 10, 20].map((n) => [n, String(n)])], net ? settings.onlineCars : settings.cars)}`}`}
             ${option("s-assist", "Driving aids", [["1", "On (brakes for corners, opens DRS)"], ["0", "Off"]], settings.assist ? "1" : "0")}
-            ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : ""}
+            ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : option("s-gfx", "Graphics", [["ultra", "Ultra (3D grass, shading, glow)"], ["high", "High (faster)"]], settings.gfx || "ultra")}
           </div>
           <button class="d-menu-btn primary" data-view="apply">Save</button>
           <button class="d-menu-link" data-view="main">← Back</button>
@@ -886,7 +903,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         } else if (quali) Object.assign(settings, { ghost: v("s-ghost"), team: v("s-ghost"), assist: v("s-assist") === "1" });
         else Object.assign(settings, { team: v("s-team"), laps: Number(v("s-laps")), level: v("s-level"), grid: v("s-grid"), cars: Number(v("s-cars")), assist: v("s-assist") === "1", weather: v("s-weather"), tyre: v("s-tyre"), wear: Number(v("s-wear")) });
         if (mobile) settings.steering = v("s-steer");
+        const gfxBefore = settings.gfx;
+        if (!mobile) settings.gfx = v("s-gfx");
         saveSettings();
+        // The graphics level shapes how the scene is built, so rebuild the page for it
+        if (!mobile && theme && settings.gfx !== gfxBefore) { location.reload(); return; }
         if (net?.isHost) net.setRace({ rules: settings });
         setup(); return;
       }
@@ -1605,6 +1626,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         : Math.round(Math.max(380, Math.min(window.innerHeight * 0.78, width * 0.6)));
     stage.style.height = full ? "" : `${height}px`;
     renderer.setSize(width, height, false);
+    pipeline?.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   };
@@ -1872,7 +1894,14 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       }
       updateCrews(stops, now / 1000);
     }
-    renderer.render(scene, camera);
+    if (pipeline) {
+      pipeline.render();
+      // After a few seconds of racing, step down if the laptop is struggling
+      if (!fpsChecked && phase === "run") {
+        fpsT += dt; fpsFrames += 1;
+        if (fpsT > 4) { fpsChecked = true; if (fpsFrames / fpsT < 32) { pipeline.lighter(); say("Graphics eased for smoothness"); } }
+      }
+    } else renderer.render(scene, camera);
     frame = requestAnimationFrame(tick);
   };
 

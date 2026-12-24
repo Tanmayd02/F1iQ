@@ -590,7 +590,7 @@ export function applyTheme(theme, ctx) {
   // Trees: palms, or the standard woods retinted and thinned
   if (theme.trees === "palm") {
     if (ctx.trees) ctx.trees.visible = false;
-    scene.add(buildPalms(points, groundAt, (x, z) => (inWater(x, z) ? 0 : distTo(x, z)), Math.round((mobile ? 300 : 900) * (theme.treeMul || 1))));
+    scene.add(buildPalms(points, groundAt, (x, z) => (inWater(x, z) ? 0 : distTo(x, z)), Math.round((mobile ? 300 : ctx.ultra ? 1800 : 900) * (theme.treeMul || 1))));
   } else if (ctx.trees) {
     // Trees standing where the ground was lowered for water would float: remove them
     if (water) {
@@ -630,6 +630,83 @@ export function applyTheme(theme, ctx) {
     if (obj.userData.spin) animated.push((dt) => { obj.userData.spin.rotation.z += dt * 0.03; });
   }
   if (theme.flood) scene.add(buildFloodlights(points, night));
+  if (ctx.ultra && theme.ground !== "urban") scene.add(buildGrass(points, groundAt, (x, z) => (inWater(x, z) ? 0 : distTo(x, z)), theme, theme.ground === "desert" ? 9000 : 60000));
 
   return { tick: (dt) => animated.forEach((f) => f(dt)), night };
+}
+
+// ------------------------------------------------------------------ laptop "Ultra" extras
+
+function bladeTexture(palette, dry) {
+  return canvas(128, 128, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const cols = palette.map((c) => new THREE.Color(c));
+    for (let k = 0; k < 34; k += 1) {
+      const x = 4 + Math.random() * (w - 8); const top = h * (dry ? 0.35 : 0.08) + Math.random() * h * 0.4;
+      const lean = (Math.random() - 0.5) * 22; const base = 2 + Math.random() * 2.5;
+      const c = cols[Math.floor(Math.random() * cols.length)].clone().multiplyScalar(0.75 + Math.random() * 0.5);
+      g.fillStyle = `#${c.getHexString()}`;
+      g.beginPath(); g.moveTo(x - base, h); g.quadraticCurveTo(x + lean * 0.3, (h + top) / 2, x + lean, top); g.quadraticCurveTo(x + lean * 0.3 + 1, (h + top) / 2, x + base, h); g.closePath(); g.fill();
+    }
+  });
+}
+
+/** Tufts of 3D grass (or dry scrub) on the verges beside the track. */
+function buildGrass(points, groundAt, distTo, theme, count) {
+  const dry = theme.ground === "desert" || theme.ground === "dry" || theme.ground === "mediterranean";
+  const tex = bladeTexture(theme.palette, dry);
+  const tuft = THREE.mergeGeometries([0, 1, 2].map((k) => new THREE.PlaneGeometry(1.4, 0.75).translate(0, 0.37, 0).rotateY((k * Math.PI) / 3)));
+  const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
+  const mesh = new THREE.InstancedMesh(tuft, mat, count);
+  const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const sc = new THREE.Vector3(); const at = new THREE.Vector3(); const up = new THREE.Vector3(0, 1, 0);
+  const n = points.length; let placed = 0; let tries = 0;
+  while (placed < count && tries < count * 6) {
+    tries += 1;
+    const i = Math.floor(Math.random() * n); const a = points[(i - 1 + n) % n]; const b = points[(i + 1) % n];
+    const tx = b.x - a.x; const tz = b.z - a.z; const l = Math.hypot(tx, tz) || 1;
+    const side = Math.random() < 0.5 ? -1 : 1; const off = 21 + Math.pow(Math.random(), 0.7) * 70;
+    const along = (Math.random() - 0.5) * 8;
+    const x = points[i].x + (-tz / l) * off * side + (tx / l) * along; const z = points[i].z + (tx / l) * off * side + (tz / l) * along;
+    if (distTo(x, z) < 20.5) continue;
+    const s = (dry ? 0.6 : 0.8) + Math.random() * 0.7;
+    q.setFromAxisAngle(up, Math.random() * Math.PI);
+    m.compose(at.set(x, groundAt(x, z) - 0.05, z), q, sc.set(s, s * (0.8 + Math.random() * 0.5), s));
+    mesh.setMatrixAt(placed, m); placed += 1;
+  }
+  mesh.count = placed; mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Rendering for laptops: multisampled HDR target, ambient occlusion so cars, walls
+ * and stands sit in their surroundings, and at night a glow on lights.
+ */
+export function ultraPipeline(renderer, scene, camera, { night }) {
+  const size = renderer.getSize(new THREE.Vector2());
+  const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new THREE.EffectComposer(renderer, target);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.addPass(new THREE.RenderPass(scene, camera));
+  const ao = new THREE.GTAOPass(scene, camera, size.x, size.y);
+  ao.blendIntensity = 0.85;
+  ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.4, thickness: 2, scale: 1, samples: 12 });
+  ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+  // The occlusion pass draws the scene again for depth and normals; billboards such as
+  // clouds, smoke, stars and lens glare would turn into solid blocks there, so hide them
+  const baseRender = ao.render.bind(ao);
+  ao.render = (...args) => {
+    const hidden = [];
+    scene.traverse((o) => { if ((o.isSprite || o.isPoints || o.isLensflare || o.material?.transparent) && o.visible) { o.visible = false; hidden.push(o); } });
+    baseRender(...args);
+    hidden.forEach((o) => { o.visible = true; });
+  };
+  composer.addPass(ao);
+  if (night) composer.addPass(new THREE.UnrealBloomPass(size, 0.4, 0.4, 1.8));
+  composer.addPass(new THREE.OutputPass());
+  return {
+    render: () => composer.render(),
+    setSize: (w, h) => { composer.setSize(w, h); ao.setSize(w, h); },
+    /** Drop the occlusion if the laptop can't keep up. */
+    lighter: () => { ao.enabled = false; },
+  };
 }
