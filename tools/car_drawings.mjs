@@ -21,7 +21,7 @@ const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable
 const page = await browser.newPage(); page.on("pageerror", (e) => console.error(e.message));
 await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
 
-const names = process.argv.slice(2).length ? process.argv.slice(2) : await page.evaluate(async () => Object.keys((await import("./js/garage/realmodel.js")).MODELS));
+const names = process.argv.slice(2).length ? process.argv.slice(2) : await page.evaluate(async () => Object.keys((await import("./js/garage/models.js")).MODELS));
 for (const name of names) {
   const made = await page.evaluate(draw, name);
   for (const [view, url] of Object.entries(made.images)) writeFileSync(join(OUT, `${name}-${view}.webp`), Buffer.from(url.split(",")[1], "base64"));
@@ -41,7 +41,7 @@ async function draw(name) {
     if (p.trim) continue; const m = new THREE.Mesh(p.geometry); m.frustumCulled = false; scene.add(m);
     m.userData.part = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: vertex, uniforms: { id: { value: (i + 1) / 255 }, paint: { value: p.paint ? 1 : 0 } }, fragmentShader: "uniform float id; uniform float paint; varying float d; void main() { float k = clamp(d / 12.0, 0.0, 0.9999) * 255.0; gl_FragColor = vec4(id, floor(k) / 255.0, fract(k), paint); }" }); m.userData.part.blending = THREE.NoBlending; meshes.push(m);
   }
-  const at = { side: [[6, 0, 0], [0, 1, 0]], top: [[0, 6, 0], [1, 0, 0]], front: [[0, 0, 8], [0, 1, 0]], rear: [[0, 0, -8], [0, 1, 0]] }; const images = {}; const outlines = {};
+  const at = { side: [[6, 0, 0], [0, 1, 0]], top: [[0, 6, 0], [-1, 0, 0]], front: [[0, 0, 8], [0, 1, 0]], rear: [[0, 0, -8], [0, 1, 0]] }; const images = {}; const outlines = {};
   for (const [view, [from, up]] of Object.entries(at)) {
     const [fx, fy, fw, fh] = FRAMES[view]; const long = view === "side" || view === "top"; const per = long ? 1 : 2; const w = fw * per; const h = fh * per; // pixels per mm
     const cx = fx + fw / 2; const cy = -(fy + fh / 2); const cam = new THREE.OrthographicCamera(-fw / 2000, fw / 2000, fh / 2000, -fh / 2000, 0.1, 14); cam.up.set(...up);

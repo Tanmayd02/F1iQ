@@ -1,6 +1,6 @@
 // Offline support for the installed app.
 // The page, its code, styles and data: the newest version when online, from the cache when offline.
-// Big files that rarely change (the 3D library, icons, fonts): from the cache at once, refreshed in the background.
+// Big files that rarely change (the 3D library, 3D cars, blueprints, icons, fonts): from the cache at once, refreshed in the background.
 const CACHE = "f1iq-v5";
 const SHELL = ["./", "index.html", "css/style.css", "css/garage.css", "js/app.js", "vendor/three.min.js", "manifest.webmanifest", "icons/icon-192.png"];
 
@@ -56,6 +56,6 @@ self.addEventListener("fetch", (event) => {
   const sameOrigin = url.origin === self.location.origin;
   const fonts = /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
   if (!sameOrigin && !fonts) return;
-  const rarelyChanges = !sameOrigin || /\/(vendor|icons)\//.test(url.pathname);
+  const rarelyChanges = !sameOrigin || /\/(vendor|icons|assets)\//.test(url.pathname);
   event.respondWith(rarelyChanges ? staleWhileRevalidate(request, event) : networkFirst(request));
 });

@@ -11,7 +11,7 @@ import { sideArt, topArt, frontArt, shapeOf, extent, DEFS } from "../blueprint/d
 import { SPAN, sideFrame, placePins, zoomFrame, poster } from "../blueprint/sheet.js";
 import { RULES as REGS } from "../regs/regdata.js";
 import { classicHref } from "../garage/classics.js";
-import { drawingArt, loadDrawing } from "../garage/drawing.js";
+import { drawingArt, loadDrawing, pictureData } from "../garage/drawing.js";
 import { classicModel, classicTitles, modelCredit, modelFor } from "../garage/models.js";
 import { mountShowroom, showroomHtml } from "../garage/showroom.js";
 import { fullName, standardScheme } from "../garage/ui.js";
@@ -88,8 +88,10 @@ export async function renderBlueprint(app, { id, latest, isCurrent }) {
   renderChampions($, { era, cars, seasons, champion, isCurrent });
   renderAllCars($, { era, cars, seasons });
 
-  $("#bp-save").addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([poster(era)], { type: "image/svg+xml" }));
+  $("#bp-save").addEventListener("click", async () => {
+    let art = null;
+    if (sketch) { try { const href = await pictureData(sketch); const draw = (v) => drawingArt(sketch, blank, v, { href: href[v] }); art = { side: draw("side"), top: draw("top"), front: draw("front"), credit: `From the 3D model "${sketch.title}" by ${sketch.artist}, ${sketch.license}, changed` }; } catch { /* our own drawing will do */ } }
+    const url = URL.createObjectURL(new Blob([poster(era, art)], { type: "image/svg+xml" }));
     const a = document.createElement("a"); a.href = url; a.download = `f1-blueprint-${era.from}.svg`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);

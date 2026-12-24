@@ -29,3 +29,7 @@
   shrunk to 1024 px WebP, and in the game every team without its own model drives the Audi body
   repainted in that team's colours. The Red Bull and Aston Martin files have no paint, so the game paints
   them in the team colours, and teams with no model of their own drive the Red Bull body in their colours.
+- `blueprints/*`: line drawings and part outlines made from the six 2026 car models above by
+  `tools/car_drawings.mjs`. They are adaptations of those models and carry the same credits and licence:
+  sf26, vf26 and mac26 by Dave Love, audi26 by kevin, rb22 and amr26 by Abu Saif, CC BY 4.0.
+- In the Garage, 2026 teams with no model of their own are shown on the Audi body in their own colours, and the page says so.

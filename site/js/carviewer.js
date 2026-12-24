@@ -7,7 +7,7 @@ import { studio, whenNear } from "./garage/studio.js";
 
 /**
  * car: the catalogue entry, to pick its model. original: show the livery in the model's own textures, when it has one.
- * model: show this model as it is, for a car outside the catalogue. Returns { setScheme, look }, or null without WebGL.
+ * model: show this model as it is, for a car outside the catalogue. Returns { setCar, setScheme, look }, or null without WebGL.
  */
 export function mountCar(box, scheme, { car = null, original = true, model = null, ...options } = {}) {
   let current = null; let turn = 0; let colours = scheme; let own = original;
@@ -25,5 +25,6 @@ export function mountCar(box, scheme, { car = null, original = true, model = nul
     note.remove(); view.shade.visible = true; view.wake(true);
   };
   whenNear(box, draw);
-  return { setScheme: (next, { original: keep = false } = {}) => { colours = next; own = keep; draw(); }, look: view.look, zoom: view.zoom };
+  const setCar = (next, livery) => { car = next; colours = livery; own = true; view.canvas.setAttribute("aria-label", `3D ${car.chassis}. Drag or use the arrow keys to turn it.`); box.append(note); draw(); };
+  return { setCar, setScheme: (next, { original: keep = false } = {}) => { colours = next; own = keep; draw(); }, look: view.look, zoom: view.zoom };
 }

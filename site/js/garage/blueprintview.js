@@ -3,7 +3,7 @@ import { eraOf } from "../blueprint/eras.js";
 import { DEFS, LINES } from "../blueprint/draw.js";
 import { COMPONENTS, CONCEPTS, REASONS, component } from "./components.js";
 import { FRAMES, VIEWS, art, carShape, features, zones } from "./carshape.js";
-import { INSIDE, drawingArt, drawingZones, loadDrawing, pictureUrl, zoneOf } from "./drawing.js";
+import { INSIDE, drawingArt, drawingZones, loadDrawing, pictureData, zoneOf } from "./drawing.js";
 import { modelCredit, modelFor } from "./models.js";
 import { specSheet } from "./specs.js";
 import { countBy } from "./store.js";
@@ -133,15 +133,14 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
   });
   onVoice(box, drawPanel);
   // Everything about the drawing on one sheet, to keep.
-  const asData = (blob) => new Promise((done) => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
   const save = async () => {
-    const href = {}; if (drawing) { try { await Promise.all(Object.keys(VIEWS).map(async (v) => { href[v] = await asData(await (await fetch(pictureUrl(drawing, v))).blob()); })); } catch { return; } }
+    let href = {}; if (drawing) { try { href = await pictureData(drawing); } catch { return; } }
     const at = { side: [150, 420], top: [150, 1950], front: [6250, 420], rear: [6250, 2350] };
     const label = (x, y, size, text, color = "#e6efff", weight = 400) => `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}">${esc(text)}</text>`;
     const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8900 4600" font-family="'Titillium Web', system-ui, sans-serif"><style>${LINES}.rod{fill:none;stroke:#ffd23f;stroke-width:30;stroke-linecap:round}.rod.thin{stroke-width:18}.act{fill:#ff5a3c}.rain{fill:#ff2020}.ground{stroke:#8fb0ea;stroke-width:8}</style>${DEFS}<rect width="8900" height="4600" fill="#0c2a5e"/>
       ${label(150, 260, 190, `${car.season} ${fullName(car)}`, "#fff", 900)}
       ${Object.entries(at).map(([v, [x, y]]) => `<svg x="${x}" y="${y}" width="${FRAMES[v][2]}" height="${FRAMES[v][3]}" viewBox="${FRAMES[v].join(" ")}">${drawing ? drawingArt(drawing, shape, v, { paint: paint?.[v], href: href[v] }) : art(shape, v)}</svg>${label(x, y + FRAMES[v][3] + 90, 80, VIEWS[v], "#8fb0ea")}`).join("")}
-      ${ownLines(car).map((l, i) => label(6250, 3950 + i * 105, 72, l, "#ffd27a")).join("")}${label(150, 4500, 66, `Illustrative drawing by F1iQ${drawing ? `, from the 3D model "${drawing.title}" by ${drawing.artist} (${drawing.url}), ${drawing.license}, changed` : " on the season's shared outline"}. Not a team drawing. Unofficial fan project, not affiliated with Formula 1.`, "#8fb0ea")}</svg>`;
+      ${ownLines(car).flatMap((l) => l.replace(/(.{1,62})(\s|$)/g, "$1\n").trim().split("\n")).map((l, i) => label(6250, 3930 + i * 95, 72, l, "#ffd27a")).join("")}${label(150, 4500, 66, `Illustrative drawing by F1iQ${drawing ? `, from the 3D model "${drawing.title}" by ${drawing.artist} (${drawing.url}), ${drawing.license}, changed` : " on the season's shared outline"}. Not a team drawing. Unofficial fan project, not affiliated with Formula 1.`, "#8fb0ea")}</svg>`;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })); a.download = `${car.chassis.replace(/\W+/g, "-")}-blueprint.svg`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   // The 3D code is only fetched for the paint once the lines are up, so the drawing appears first.

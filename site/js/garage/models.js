@@ -11,7 +11,7 @@ export const MODELS = {
   mac26: { car: "cadillac", title: "2026 Cadillac MAC-26", url: "https://sketchfab.com/3d-models/2026-cadillac-mac-26-95bcd37aa7c649779efc33b90b6c023e", paint: /_paint$/, trim: /cadillac_(decals|number)/, textured: true, ...LOVE, ...CC },
   rb22: { car: "red-bull", title: "2026 Red Bull RB-22", url: "https://sketchfab.com/3d-models/2026-red-bull-rb-22-41d08dd88c41498082909e64f6267324", paint: /_paint$/, trim: /redbull_(decals|number)/, plain: true, ...SAIF, ...CC },
   amr26: { car: "aston-martin", title: "2026 Aston Martin AMR-26", url: "https://sketchfab.com/3d-models/2026-aston-martin-amr-26-08d942c6b3fd4c51bda243feda3678e2", paint: /_paint$/, trim: /force_india_(decals|number)/, plain: true, ...SAIF, ...CC },
-  audi26: { car: "audi", title: "F1 2026 Audi", url: "https://sketchfab.com/3d-models/f1-2026-audi-fom-6a36c9e1790941fdaa9cb97173a06f90", paint: /^livery_audi_01$/, trim: /dummy_decal/, artist: "kevin", artistUrl: "https://sketchfab.com/sohyalebret", ...CC },
+  audi26: { car: "audi", title: "F1 2026 Audi", url: "https://sketchfab.com/3d-models/f1-2026-audi-fom-6a36c9e1790941fdaa9cb97173a06f90", paint: /^(livery_audi_01|boya)$/, dark: /^black|pedals/i, trim: /dummy_decal/, artist: "kevin", artistUrl: "https://sketchfab.com/sohyalebret", ...CC },
 };
 /** Teams with no model of their own use this one, painted in their colours. */
 const SHARED = "audi26";

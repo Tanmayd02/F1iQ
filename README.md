@@ -159,6 +159,9 @@ Then open http://localhost:8000. Pages:
     The outline is our own illustration, not team CAD.
   - **Evolution**: every upgrade the teams declared to the FIA, by race, part and reason.
   - **Compare**, **Engines** and **Since 1950**: any two cars side by side, who powered whom, and about 750 historic cars.
+  - **3D cars**: 2026 cars use the detailed models in `site/assets/cars` (credits in `site/assets/LICENSES.md`), split into
+    parts by `site/js/garage/realmodel.js`. The blueprints in `site/assets/blueprints` are drawn from the same models:
+    after adding a model to `site/js/garage/models.js`, run `node tools/car_drawings.mjs NAME`.
   - **Rule eras**: one blueprint for each of the 15 sets of rules since 1950 (`site/js/blueprint/`; rebuild the car
     list with `python -m site_builder.car_list`).
   - **Rulebook**: the 2025 and 2026 regulations in plain words, each linked to its FIA article

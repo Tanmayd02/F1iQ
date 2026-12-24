@@ -13,6 +13,11 @@ export async function loadDrawing(car) {
 }
 
 export const pictureUrl = (d, view) => `assets/blueprints/${d.file}-${view}.webp`;
+/** The line art as data URLs, so a downloaded file carries it along: { side, top, front, rear }. */
+export async function pictureData(d) {
+  const asData = (blob) => new Promise((done) => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+  return Object.fromEntries(await Promise.all(Object.keys(FRAMES).map(async (v) => [v, await asData(await (await fetch(pictureUrl(d, v))).blob())])));
+}
 const path = (loops) => loops.map((p) => `M${p.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("");
 /** What sits under the bodywork. The models don't show it, so it comes from our own schematic. */
 export const INSIDE = ["power-unit", "energy-store", "gearbox"];

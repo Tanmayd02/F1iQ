@@ -32,7 +32,7 @@ export async function renderHome(app, { calendarOf, isCurrent }) {
       <div><div class="eyebrow">F1iQ Garage</div><h1>Every car has a story. Every part has a purpose.</h1>
         <p>Look inside the ${now} and ${carSeasons[1]} cars: their engines, their liveries, and every upgrade their teams declared.</p>
         <div class="controls"><a class="btn primary" href="#/garage/cars">See the cars</a><a class="btn" href="${carHref(star, "blueprint")}">Take one apart</a></div></div>
-      <div class="g-hero-car"><div class="car-stage" id="car" title="Drag to spin"></div><p><a href="${carHref(star)}">${esc(fullName(star))}</a>${place(star) === 1 ? `, first in the ${now} championship` : ""}</p><p class="credit">${modelCredit(modelFor(star))}</p></div></div></section>
+      <div class="g-hero-car"><div class="car-stage" id="car" title="Drag to spin"></div><div class="g-pick" role="group" aria-label="Show another car">${cars.map((c, i) => { const s = standardScheme(c); return `<button data-hero="${i}" aria-label="${esc(fullName(c))}" title="${esc(fullName(c))}" aria-pressed="${!i}" style="background:linear-gradient(120deg,${s.base} 55%,${s.second} 55%)"></button>`; }).join("")}</div><div id="hero-text"></div></div></div></section>
     <div class="g-counts">${count(CARS.length, "cars in full detail")}${count(specials.length, "special and test liveries")}${count(total, "documented upgrades")}${count(COMPONENTS.length, "parts explained")}</div>
     <div class="g-doors">
       ${door("#/garage/cars", "Car Encyclopedia", "Technical sheets where every number says who published it.", icon.cars, "#3d7bff")}
@@ -46,5 +46,8 @@ export async function renderHome(app, { calendarOf, isCurrent }) {
       <div class="panel"><h2>Champions to look up</h2><div class="g-champs">${[2025, 2023, 2020, 2013, 2004, 1998, 1992, 1988, 1978, 1965].filter((y) => CHAMPION_CARS[y]).map((y) => `<a href="${y === 2025 ? carHref(findCar(2025, "mclaren")) : `#/garage/classic/${encodeURIComponent(CHAMPION_CARS[y])}`}"><b>${y}</b> ${esc(CHAMPION_CARS[y].replace(/ \(.*\)$/, ""))}</a>`).join("")}</div><a class="btn" href="#/garage/history">Every champion</a></div></div>
     <p class="note">Unofficial fan project, not affiliated with Formula 1 or any team. Drawings and 3D cars are illustrations by F1iQ. Photos are credited to their photographers.</p>`;
   dropBrokenPhotos(app);
-  import("../../carviewer.js").then(({ mountCar }) => { const box = app.querySelector("#car"); if (isCurrent() && box) mountCar(box, standardScheme(star), { car: star }); }).catch(() => {});
+  const about = (c) => { app.querySelector("#hero-text").innerHTML = `<p><a href="${carHref(c)}">${esc(fullName(c))}</a>, ${place(c) === 99 ? now : `P${place(c)} in the ${now} championship`}</p><p class="credit">${modelCredit(modelFor(c))}</p>`; };
+  about(star); let viewer = null;
+  app.querySelector(".g-pick").addEventListener("click", (e) => { const b = e.target.closest("[data-hero]"); if (!b) return; const c = cars[Number(b.dataset.hero)]; app.querySelectorAll("[data-hero]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); about(c); viewer?.setCar(c, standardScheme(c)); });
+  import("../../carviewer.js").then(({ mountCar }) => { const box = app.querySelector("#car"); if (isCurrent() && box) viewer = mountCar(box, standardScheme(star), { car: star }); }).catch(() => {});
 }

@@ -92,10 +92,12 @@ function slice(data, index, axis, at, from = -9) {
 }
 
 /** Splits the loaded scene into { part: [{ geometry, material }] }. Pieces share the model's vertices, so this costs little memory. */
-function split(root, info) {
+async function split(root, info) {
   const place = placement(root); const parts = {};
-  root.traverse((m) => {
-    if (!m.isMesh) return;
+  const meshes = []; root.traverse((m) => { if (m.isMesh) meshes.push(m); }); let since = performance.now();
+  for (const m of meshes) {
+    // Let the page breathe between meshes, so scrolling stays smooth on phones while a car loads.
+    if (performance.now() - since > 12) { await new Promise((r) => { setTimeout(r); }); since = performance.now(); }
     const src = m.geometry; const n = src.attributes.position.count; const matrix = place.clone().multiply(m.matrixWorld); const turn = new THREE.Matrix3().getNormalMatrix(matrix); const v = new THREE.Vector3();
     const paint = info.paint.test(m.material.name); const trim = info.trim.test(m.material.name); const data = { position: { size: 3, list: [] }, normal: { size: 3, list: [] } };
     for (let i = 0; i < n; i += 1) { v.fromBufferAttribute(src.attributes.position, i).applyMatrix4(matrix); data.position.list.push(v.x, v.y, v.z); v.fromBufferAttribute(src.attributes.normal, i).applyMatrix3(turn).normalize(); data.normal.list.push(v.x, v.y, v.z); }
@@ -115,7 +117,7 @@ function split(root, info) {
       const g = new THREE.BufferGeometry(); for (const [k, attribute] of Object.entries(shared)) g.setAttribute(k, attribute);
       g.setIndex(list); const [id, corner] = key.split("|"); (parts[id] ||= []).push({ geometry: g, material: m.material, corner, paint, trim });
     }
-  });
+  }
   return parts;
 }
 
@@ -136,7 +138,7 @@ export function paintPicture(scheme, view) {
   const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const g = canvas.getContext("2d"); const pic = g.createImageData(w, h); const c = new THREE.Color(); const pods = [-1, 1].map((k) => byRules("pod", defaultPod, k * 0.6));
   for (let j = 0; j < h; j += 1) for (let i = 0; i < w; i += 1) {
     const u = (fx + (i + 0.5) * 10) / 1000; const v = (fy + (j + 0.5) * 10) / 1000; let x; let y; let z;
-    if (view === "side") [x, y, z] = [0.5, -v, FRONT_AXLE - u]; else if (view === "top") [x, y, z] = [-v, Math.abs(v) > 0.34 ? 0.5 : 0.7, FRONT_AXLE - u]; else [x, y, z] = [view === "front" ? u : -u, -v, Math.abs(u) > 0.34 ? (view === "front" ? 0.4 : -1) : view === "front" ? (-v > 0.6 ? -0.2 : 2) : -1.4];
+    if (view === "side") [x, y, z] = [0.5, -v, FRONT_AXLE - u]; else if (view === "top") [x, y, z] = [v, Math.abs(v) > 0.34 ? 0.5 : 0.7, FRONT_AXLE - u]; else [x, y, z] = [view === "front" ? u : -u, -v, Math.abs(u) > 0.34 ? (view === "front" ? 0.4 : -1) : view === "front" ? (-v > 0.6 ? -0.2 : 2) : -1.4];
     const pod = (view === "side" ? z < 0.65 && z > -1.5 : Math.abs(x) > 0.34) && y < 0.66; c.copy((pod ? pods[x > 0 ? 1 : 0] : bodyPaint)(pod ? x : Math.sign(x) * 0.1, y, z)).convertLinearToSRGB();
     pic.data.set([c.r * 255, c.g * 255, c.b * 255, 255], (j * w + i) * 4);
   }
@@ -191,7 +193,7 @@ export async function detailedParts(car, scheme, { original = false } = {}) {
     const g = groups[id] = new THREE.Group();
     for (const p of list) {
       if (p.trim && !keep) continue; // logos and numbers belong to the original livery
-      const mesh = new THREE.Mesh(p.geometry, p.paint && !keep ? flat[id] || body : info.plain ? plain(p.material) : p.material); mesh.castShadow = true; mesh.receiveShadow = true;
+      const mesh = new THREE.Mesh(p.geometry, p.paint && !keep ? flat[id] || body : info.plain || info.dark?.test(p.material.name) ? plain(p.material) : p.material); mesh.castShadow = true; mesh.receiveShadow = true;
       if (p.corner) mesh.userData.corner = [p.corner[0], Number(p.corner.slice(1))]; g.add(mesh);
     }
   }

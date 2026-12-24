@@ -182,13 +182,13 @@ export function mountExploded(box, car, scheme, onPick = () => {}, { original = 
   const frame = (dt, view) => {
     if (!parts) return false; let moving = false;
     if (Math.abs(state.want - state.explode) > 0.002) { state.explode += (state.want - state.explode) * Math.min(1, dt * 7); apply(); moving = true; }
-    const want = state.only ? focus() : { at: V(0, 0.4 + state.explode * 0.2, -state.explode * 0.1), scale: 1 + state.explode * 0.72 };
+    const want = state.only ? focus() : { at: V(0, 0.4 + state.explode * 0.2, -state.explode * 0.1), scale: 1 + state.explode * 0.5 };
     if (view.target.distanceTo(want.at) > 0.004) { view.target.lerp(want.at, Math.min(1, dt * 7)); moving = true; }
     if (Math.abs(scale - want.scale) > 0.004) { const next = scale + (want.scale - scale) * Math.min(1, dt * 7); view.dist *= next / scale; scale = next; moving = true; }
     return moving;
   };
-  let scale = 1; const focus = () => { box3.setFromObject(parts[state.only]); return { at: box3.getCenter(V(0, 0, 0)), scale: Math.max(0.24, box3.getSize(V(0, 0, 0)).length() * 0.24) }; };
-  const view = studio(box, { label: `3D ${car.chassis} that can be pulled apart`, yaw: 0.75, pitch: 0.4, dist: 9.6, floor: false, frame, onTap: (ray) => {
+  let scale = 1; const focus = () => { box3.setFromObject(parts[state.only]); return { at: box3.getCenter(V(0, 0, 0)), scale: Math.max(0.2, box3.getSize(V(0, 0, 0)).length() * 0.2) }; };
+  const view = studio(box, { label: `3D ${car.chassis} that can be pulled apart`, yaw: 0.75, pitch: 0.4, dist: 7.6, floor: false, frame, onTap: (ray) => {
     if (!parts) return; let o = ray.intersectObjects(view.car.children.filter((g) => g.visible), true)[0]?.object; while (o && !o.userData.id) o = o.parent; if (o) onPick(o.userData.id);
   } });
   if (!view) return null;
