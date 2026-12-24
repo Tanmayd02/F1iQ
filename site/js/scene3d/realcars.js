@@ -82,7 +82,7 @@ const garageId = (team) => (GARAGE_ID.find(([re]) => re.test(team || ""))?.[1]) 
 export const hasOwnTexture = (team) => TEXTURED.includes(modelFor(team));
 
 /** Builds one painted car per team that needs painting. Resolves to Map(team -> template). */
-export async function paintedCars(teams) {
+export async function paintedCars(teams, { sponsors = true } = {}) {
   const out = new Map();
   await Promise.all(teams.map(async ({ team, scheme }) => {
     if (hasOwnTexture(team)) return;
@@ -100,7 +100,7 @@ export async function paintedCars(teams) {
       const k = CAR_LENGTH / Math.max(0.001, box.max.z - box.min.z);
       holder.scale.setScalar(k);
       holder.userData.real = true;
-      addDecals(holder, team);
+      if (sponsors) addDecals(holder, team);
       out.set(team, holder);
     } catch (e) { console.warn("Livery for", team, e); }
   }));

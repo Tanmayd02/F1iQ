@@ -255,7 +255,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const painted = theme ? await paintedCars(raceTeams.map((team) => {
     const d = Object.values(race.drivers).find((x) => x.team === team);
     return { team, scheme: livery(team, d?.color || "#888") };
-  })).catch(() => new Map()) : new Map();
+  }), { sponsors: season >= 2026 }).catch(() => new Map()) : new Map();
   const carFor = (code, compound, opts, isPlayer) => {
     const own = makeCar(scheme(code), compound, opts, isPlayer);
     if (own.userData.custom || !theme) return own;
