@@ -1,6 +1,6 @@
 // Each circuit's own look for the race game: landscape, trees, light and time of day,
 // skyline, water and landmarks. Styled on the real places with simple shapes; not
-// copies of any building's design. Monaco and Belgium keep their original scenes.
+// copies of any building's design. Monaco keeps its original scene.
 //
 // Environment lighting uses CC0 HDR skies from Poly Haven (via the three.js examples),
 // in site/assets/env. See site/assets/LICENSES.md.
@@ -42,6 +42,7 @@ const CIRCUITS = [
   [/Canadian/, { ground: "park", sky: "clear", trees: "broad", treeMul: 1.2, env: "spruit_sunrise_1k", skyline: { angle: 1.0, count: 60, min: 50, max: 230, style: "glass", dist: 1.7 }, water: { angle: 2.6, size: 0.6 }, landmarks: ["dome"], stand: "#d52b1e" }],
   [/Austrian/, { ground: "green", sky: "clear", trees: "pine", treeMul: 1.5, env: "spruit_sunrise_1k", mountains: true, horizon: ["#4b6a46", "#7e8fa3"], stand: "#e2001a" }],
   [/British/, { ground: "english", sky: "overcast", trees: "broad", treeMul: 0.9, env: "spruit_sunrise_1k", landmarks: ["wing"], stand: "#1c3f94" }],
+  [/Belgian/, { ground: "green", sky: "overcast", trees: "pine", treeMul: 2.6, env: "spruit_sunrise_1k", horizon: ["#30482f", "#5f6c78"], stand: "#f3c300" }],
   [/Hungarian/, { ground: "dry", sky: "clear", trees: "broad", treeMul: 0.8, env: "quarry_01_1k", horizon: ["#6f7a4e", "#8896a8"], stand: "#477050" }],
   [/Dutch/, { ground: "dunes", sky: "hazy", trees: "pine", treeMul: 0.5, env: "blouberg_sunrise_2_1k", water: { angle: 4.7, size: 1.2 }, stand: "#ff6200" }],
   [/Italian Grand/, { ground: "park", sky: "golden", trees: "broad", treeMul: 1.9, env: "venice_sunset_1k", stand: "#c8102e" }],
@@ -58,7 +59,7 @@ const CIRCUITS = [
 /** The look for this race's circuit, or null for circuits that keep the original scene. */
 export function circuitTheme(race) {
   const name = race?.name || "";
-  if (/Monaco|Belgian/.test(name)) return null;
+  if (/Monaco/.test(name)) return null;
   const hit = CIRCUITS.find(([re]) => re.test(name));
   if (!hit) return null;
   const t = hit[1];

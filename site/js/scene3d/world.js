@@ -537,8 +537,8 @@ export function interp(xs, ys, x) {
 /** WebGL renderer with the same look on phones and computers. */
 export function createRenderer(canvas, mobile) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  // Full sharpness on phones (their screens run at 3x), capped to keep it smooth.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 2.5 : 2));
+  // Phones start at 2x (sharp on a 3x screen, far lighter than 3x); the race game lowers it further if frames drop.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
