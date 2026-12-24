@@ -37,3 +37,25 @@ export function stackTags(tags, line = 15) {
   });
   return tags;
 }
+
+/**
+ * How a race ends. Each car is done when it takes the flag after its own number of laps, so lapped cars finish too.
+ * Once they all have, the official result takes over: it has the penalties and disqualifications the road order can't show.
+ */
+export function raceFinish(results, crossings, end) {
+  const byCode = Object.fromEntries((results || []).map((r, i) => [r.driver_code, { place: i, laps: r.laps || 0, running: !/retired|not start|withdr/i.test(r.status || "") }]));
+  const last = (code) => crossings[code]?.[byCode[code].laps - 1];
+  const running = Object.keys(byCode).filter((code) => byCode[code].running);
+  const times = running.map(last).filter((t) => t != null);
+  const distance = Math.max(0, ...Object.values(byCode).map((r) => r.laps));
+  const flag = Math.min(Infinity, ...running.filter((code) => byCode[code].laps === distance).map(last).filter((t) => t != null));
+  // The feed can lose the last laps. Then the result shows for the final moments of the replay.
+  const complete = times.length >= running.length * 0.7;
+  const settled = running.length ? (complete ? Math.min(Math.max(...times), end - 5) : end - 20) : Infinity;
+  return {
+    distance,
+    finished: (code, t) => Boolean(byCode[code]?.running) && (t >= settled || (t >= flag && last(code) != null && t >= last(code))),
+    official: (t) => t >= settled,
+    place: (code) => byCode[code]?.place ?? 99,
+  };
+}

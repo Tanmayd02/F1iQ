@@ -13,7 +13,7 @@ import { decorate, skyAndLight } from "../scene3d/scenery.js";
 import { loadRealCars, realCar } from "../scene3d/realcars.js";
 import { pitPath } from "../analysis/pitpath.js";
 import { buildPitLane } from "../scene3d/pitlane.js";
-import { lineCrossings, passed, positionAt } from "../analysis/motion.js";
+import { lineCrossings, passed, positionAt, raceFinish } from "../analysis/motion.js";
 
 export { buildCar };
 
@@ -215,8 +215,10 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   };
 
   const crossings = replay ? Object.fromEntries(Object.keys(replay.cars).map((code) => [code, lineCrossings(replay.lap_ends[code])])) : {};
+  const finish = raceFinish(race.results.race, crossings, replay?.end ?? 0);
   const lapsDone = (code, time) => passed(crossings[code], time);
-  const totalLaps = race.strategy?.laps || (replay ? Math.max(...Object.values(replay.lap_ends).map((l) => l.length)) : 0);
+  // The result knows the distance. The timing feed adds the lap back to the pits at some races.
+  const totalLaps = Math.max(0, ...(race.results.race || []).map((r) => r.laps || 0)) || race.strategy?.laps || (replay ? Math.max(...Object.values(replay.lap_ends).map((l) => l.length)) : 0);
 
   const updateCars = (dt = 0) => {
     for (const car of cars) {
@@ -227,7 +229,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         ahead = raceSample(car, t + 0.2);
         const data = replay.cars[car.code];
         const lastSample = data.t0 + (data.x.length - 1) * replay.step;
-        car.out = !pos || (t > lastSample - 2 && lapsDone(car.code, t) < totalLaps);
+        car.out = !finish.finished(car.code, t) && (!pos || t > lastSample - 2 || finish.official(t));
         if (pos && ahead) { // over a second, so the number on the dash is steady
           const [from, to] = [raceSample(car, t - 0.5) || pos, raceSample(car, t + 0.5) || ahead];
           car.speed = Math.hypot(to[0] - from[0], to[1] - from[1]) * 3.6;
@@ -288,13 +290,14 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const gridSlot = (code) => slots[code] ?? 99;
   const order = () => {
     if (mode === "race") {
+      if (finish.official(t)) return cars.map((car) => ({ code: car.code, out: car.out, laps: totalLaps })).sort((a, b) => finish.place(a.code) - finish.place(b.code));
       const forming = t < (replay.race_start ?? replay.start) + 5; // nobody has gone anywhere yet: list them as they line up
       return cars.map((car) => {
         const laps = lapsDone(car.code, t);
         const fraction = car.trackIndex != null ? cumulative[car.trackIndex] / cumulative[cumulative.length - 1] : 0;
         const lastEnd = laps ? crossings[car.code][laps - 1] : null;
         const adj = lastEnd != null && t - lastEnd < 8 && fraction > 0.8 ? 0 : fraction;
-        return { code: car.code, out: car.out, progress: laps >= totalLaps ? totalLaps + 1 - (lastEnd || 0) / 1e7 : laps + adj, laps };
+        return { code: car.code, out: car.out, progress: finish.finished(car.code, t) ? laps + 0.9999 - (lastEnd || 0) / 1e7 : laps + adj, laps };
       }).sort((a, b) => (forming ? gridSlot(a.code) - gridSlot(b.code) : 0) || (a.out - b.out) || (b.progress - a.progress));
     }
     return cars.map((car) => ({ code: car.code, out: false, progress: car.tele.finished ? 1e6 - car.tele.lapTime : car.tele.d, tele: car.tele }))
