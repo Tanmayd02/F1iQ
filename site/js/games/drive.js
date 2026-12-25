@@ -15,7 +15,7 @@ import { realWetness, randomWetness } from "./rain.js";
 import { submit, best } from "./scores.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { carFactory, garagePanel } from "../carmodels.js";
-import { loadRealCars, realCar, loadClassicCars, classicCar, paintedCars, hasOwnTexture } from "../scene3d/realcars.js";
+import { loadRealCars, realCar, loadClassicCars, classicCar, paintedCars, hasOwnTexture, modelFor } from "../scene3d/realcars.js";
 import { currentSession, openSession, savedSession } from "./multiplayer.js";
 import { MAX_PLAYERS, SEND_EVERY, cleanCode, cleanGrid, cleanRules, followCar, followRival, makeGrid, packCar, packRival, unpackCar, unpackRival } from "./netplay.js";
 
@@ -103,11 +103,13 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   }
   const mobile = window.matchMedia("(max-width: 640px)").matches || matchMedia("(pointer: coarse)").matches;
   const storeKey = quali ? "f1iq-ghost" : "f1iq-drive";
-  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "", gfx: "ultra", era: "2026" };
+  const settings = { laps: 3, level: "normal", grid: "back", cars: mobile ? 10 : 20, assist: false, team: "", ghost: "", steering: "buttons", wear: 1, weather: "dry", tyre: "MEDIUM", onlineCars: 10, name: "", gfx: "high", era: "2026" };
   try {
     const saved = JSON.parse(localStorage.getItem(storeKey) || "{}");
     // Driving aids now start off; earlier saved settings had them on by default
     if (!saved.aidsV2) { delete saved.assist; saved.aidsV2 = true; }
+    // Graphics now start on High (Ultra is a choice in Settings); earlier saves had Ultra as the default
+    if (!saved.gfxV2) { delete saved.gfx; saved.gfxV2 = true; }
     Object.assign(settings, saved);
   } catch { /* ignore */ }
   if (quali) Object.assign(settings, { laps: 1, cars: 2, wear: 0, weather: "dry", tyre: "SOFT" });
@@ -177,13 +179,23 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   };
   const p = pad2(round);
+  // The car models load while the circuit is built: only the files the teams in this race need
+  const raceP = load(`${season}/${p}/race.json`);
+  const teamsOf = (r) => [...new Set(Object.values(r?.drivers || {}).map((d) => d.team).filter(Boolean))];
+  const realP = raceP.then((r) => {
+    const need = [...new Set(teamsOf(r).filter(hasOwnTexture).map(modelFor))];
+    return need.length ? loadRealCars(undefined, need) : null;
+  }).catch(() => null);
+  const paintedP = raceP.then((r) => (circuitTheme(r) && settings.era !== "2010" ? paintedCars(teamsOf(r).filter((t) => !hasOwnTexture(t)).map((team) => {
+    const d = Object.values(r.drivers).find((x) => x.team === team);
+    return { team, scheme: livery(team, d?.color || "#888") };
+  }), { sponsors: season >= 2026, light: mobile }) : new Map())).catch(() => new Map());
   const [race, track3d, qualiData, makeCar, realTemplates, classicStart] = await Promise.all([
-    load(`${season}/${p}/race.json`),
+    raceP,
     load(`${season}/${p}/track3d.json`).catch(() => null),
     load(`${season}/${p}/quali.json`).catch(() => null),
     carFactory(),
-    // Phones only fetch the three models with their own textures; the rest are painted from the shared bodies
-    mobile ? loadRealCars(undefined, ["ferrari", "haas", "cadillac"]) : loadRealCars(),
+    realP,
     !mobile && settings.era === "2010" ? loadClassicCars() : null,
   ]);
   let classicTemplates = classicStart;
@@ -205,13 +217,15 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // ------------------------------------------------------------ world
   const canvas = target.querySelector("#gl");
   const renderer = createRenderer(canvas, mobile);
+  // 1.5x is sharp on phones and Retina laptops at about half the pixels of 2x; Ultra on a computer keeps 2x
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, !mobile && settings.gfx === "ultra" ? 2 : 1.5));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 12000);
   const { sun, sunDirection } = skyAndLight(scene, renderer, { mobile });
   // The sun's shadow follows your car: a tighter box gives crisper shadows under the cars
   Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45 });
   sun.shadow.camera.updateProjectionMatrix();
-  if (!mobile) sun.shadow.mapSize.set(4096, 4096);
+  if (!mobile) sun.shadow.mapSize.set(settings.gfx === "ultra" ? 4096 : 2048, settings.gfx === "ultra" ? 4096 : 2048);
   sun.shadow.radius = 3;
   const themeFor = circuitTheme(race);
   const points = trackPoints(track3d, 1);
@@ -227,13 +241,20 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const v = 170 + Math.random() * 70;
       ctx.fillStyle = `rgba(${v},${v},${v},0.35)`; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
     }
+    // Blades in 12 shades, one path per shade: tens of times faster than a stroke per blade
     const blades = mobile ? 26000 : 90000;
-    for (let i = 0; i < blades; i += 1) {
-      const x = Math.random() * size; const y = Math.random() * size;
-      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.2; const l = size * (0.004 + Math.random() * 0.01);
-      const v = Math.round(120 + Math.random() * 135);
-      ctx.strokeStyle = `rgb(${v},${v},${v})`; ctx.lineWidth = Math.max(1, size / 700);
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
+    const shades = 12;
+    ctx.lineWidth = Math.max(1, size / 700);
+    for (let k = 0; k < shades; k += 1) {
+      const v = Math.round(120 + ((k + 0.5) / shades) * 135);
+      ctx.strokeStyle = `rgb(${v},${v},${v})`;
+      ctx.beginPath();
+      for (let i = 0; i < blades / shades; i += 1) {
+        const x = Math.random() * size; const y = Math.random() * size;
+        const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.2; const l = size * (0.004 + Math.random() * 0.01);
+        ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+      }
+      ctx.stroke();
     }
   }) : canvasTexture(256, (ctx, size) => {
     noise(ctx, size, "#ffffff", 90, 12000);
@@ -251,11 +272,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // Detailed car models on computers (not at Monaco, which stays as it was).
   // A car model of your own from the Garage still comes first.
   // Every team in its 2026 livery: models with their own textures keep them, the rest are painted per pixel
-  const raceTeams = [...new Set(Object.values(race.drivers || {}).map((d) => d.team).filter(Boolean))];
-  const painted = theme ? await paintedCars(raceTeams.map((team) => {
-    const d = Object.values(race.drivers).find((x) => x.team === team);
-    return { team, scheme: livery(team, d?.color || "#888") };
-  }), { sponsors: season >= 2026, light: mobile }).catch(() => new Map()) : new Map();
+  const painted = theme ? await paintedP : new Map();
   const carFor = (code, compound, opts, isPlayer) => {
     const own = makeCar(scheme(code), compound, opts, isPlayer);
     if (own.userData.custom || !theme) return own;
@@ -263,7 +280,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     let car = null;
     if (settings.era === "2010" && classicTemplates) car = classicCar(classicTemplates, team);
     else if (painted.has(team) && !hasOwnTexture(team)) car = painted.get(team).clone(true);
-    else if (realTemplates && (hasOwnTexture(team) || !mobile)) car = realCar(realTemplates, team, scheme(code));
+    else if (realTemplates && hasOwnTexture(team) && realTemplates[modelFor(team)]) car = realCar(realTemplates, team, scheme(code));
     if (!car) return own;
     if (isPlayer) return car;
     // Rivals carry both: the detailed liveried car up close, the light built-in car (same colours) further away
@@ -284,7 +301,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const range = mobile ? 45 : 90, most = mobile ? 3 : 8;
     const list = carObjects.filter((m) => m.userData.lod).map((m) => ({ m, d: m.position.distanceTo(lodCam) })).sort((a, b) => a.d - b.d);
     list.forEach(({ m, d }, i) => {
-      const close = d < range && i < most;
+      const close = (d < (m.userData.lod.close ? range * 1.15 : range)) && i < most;
       const lod = m.userData.lod;
       if (lod.close === close) return;
       lod.close = close;
@@ -342,7 +359,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     const t = performance.now();
     if (!perfStart) { perfStart = t; perfFrames = 0; return; }
     perfFrames += 1;
-    if (t - perfStart < 3000) return;
+    if (t - perfStart < 2000) return;
     const fps = (perfFrames * 1000) / (t - perfStart);
     perfStart = t; perfFrames = 0;
     if (fps >= (mobile ? 42 : 52)) return;
@@ -954,7 +971,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
             ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
             ${option("s-cars", "Cars", [...(net ? [[0, "Just the players"]] : []), ...[6, 10, 20].map((n) => [n, String(n)])], net ? settings.onlineCars : settings.cars)}`}`}
             ${option("s-assist", "Driving aids", [["1", "On (brakes for corners, opens DRS)"], ["0", "Off"]], settings.assist ? "1" : "0")}
-            ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : option("s-gfx", "Graphics", [["ultra", "Ultra (3D grass, shading, glow)"], ["high", "High (faster)"]], settings.gfx || "ultra")}
+            ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : option("s-gfx", "Graphics", [["ultra", "Ultra (3D grass, shading, glow)"], ["high", "High (faster)"]], settings.gfx || "high")}
             ${!mobile && theme ? option("s-era", "Car models", [["2026", "2026 cars"], ["2010", "2010 cars (classic)"]], settings.era || "2026") : ""}
           </div>
           <button class="d-menu-btn primary" data-view="apply">Save</button>
@@ -1003,6 +1020,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         }
         // The graphics level shapes how the scene is built, so rebuild the page for it
         if (!mobile && theme && settings.gfx !== gfxBefore) { location.reload(); return; }
+        // The 2026 liveries are only built when a race starts on 2026 cars
+        if (theme && settings.era !== "2010" && !painted.size && teamsOf(race).some((t) => !hasOwnTexture(t))) { location.reload(); return; }
         if (net?.isHost) net.setRace({ rules: settings });
         setup(); return;
       }
@@ -2013,7 +2032,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   resize();
   syncRules();
   setup();
+  // Compile every car's shaders while loading (near and far versions), so nothing stalls mid-race
+  const lods = carObjects.map((m) => m.userData.lod).filter(Boolean);
+  for (const l of lods) { l.near.visible = true; for (const q of l.far) q.visible = true; }
   renderer.compile(scene, camera);
+  lodAt = 0; for (const l of lods) l.close = null;
   await progressTo(100, "Ready");
   if (!isCurrent()) return;
   target.querySelector("#loading").classList.add("done");

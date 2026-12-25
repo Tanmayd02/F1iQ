@@ -85,6 +85,7 @@ export const hasOwnTexture = (team) => TEXTURED.includes(modelFor(team));
  * Joins every mesh under root that shares a material into one mesh, in root's frame.
  * The painted cars come in 120-150 small pieces; twenty of them meant thousands of draw calls a frame.
  */
+const mergedShapes = new Map();
 export function mergeByMaterial(root) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -97,6 +98,15 @@ export function mergeByMaterial(root) {
   const merged = [];
   for (const [mat, list] of byMat) {
     if (list.length < 2) continue;
+    // Teams on the same body share its pieces, so the joined shape is built once per body
+    const key = list.map((m) => m.geometry.uuid).join(",");
+    if (mergedShapes.has(key)) {
+      const one = new THREE.Mesh(mergedShapes.get(key), mat);
+      one.castShadow = list.some((m) => m.castShadow); one.receiveShadow = true; one.renderOrder = list[0].renderOrder;
+      for (const m of list) m.parent.remove(m);
+      merged.push(one);
+      continue;
+    }
     const names = Object.keys(list[0].geometry.attributes).filter((n) => ["position", "normal", "uv"].includes(n) && list.every((m) => m.geometry.attributes[n]?.itemSize === list[0].geometry.attributes[n].itemSize));
     if (!names.includes("position")) continue;
     let verts = 0, idx = 0;
@@ -104,15 +114,25 @@ export function mergeByMaterial(root) {
     const out = Object.fromEntries(names.map((n) => [n, new Float32Array(verts * list[0].geometry.attributes[n].itemSize)]));
     const index = verts > 65535 ? new Uint32Array(idx) : new Uint16Array(idx);
     let vo = 0, io = 0;
-    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    const nm = new THREE.Matrix3();
     for (const m of list) {
       const g = m.geometry, mat4 = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
       nm.getNormalMatrix(mat4);
+      const e = mat4.elements, n = nm.elements;
       const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+      const P = out.position, N = out.normal, U = out.uv;
       for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(mat4); out.position.set([v.x, v.y, v.z], (vo + i) * 3);
-        if (out.normal) { v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); out.normal.set([v.x, v.y, v.z], (vo + i) * 3); }
-        if (out.uv) out.uv.set([uv.getX(i), uv.getY(i)], (vo + i) * 2);
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), o = (vo + i) * 3;
+        P[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        P[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        P[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        if (N) {
+          const a = nor.getX(i), b = nor.getY(i), c = nor.getZ(i);
+          const nx = n[0] * a + n[3] * b + n[6] * c, ny = n[1] * a + n[4] * b + n[7] * c, nz = n[2] * a + n[5] * b + n[8] * c;
+          const l = Math.hypot(nx, ny, nz) || 1;
+          N[o] = nx / l; N[o + 1] = ny / l; N[o + 2] = nz / l;
+        }
+        if (U) { U[(vo + i) * 2] = uv.getX(i); U[(vo + i) * 2 + 1] = uv.getY(i); }
       }
       if (g.index) for (let i = 0; i < g.index.count; i++) index[io++] = g.index.getX(i) + vo;
       else for (let i = 0; i < pos.count; i++) index[io++] = i + vo;
@@ -122,6 +142,7 @@ export function mergeByMaterial(root) {
     for (const n of names) geo.setAttribute(n, new THREE.BufferAttribute(out[n], list[0].geometry.attributes[n].itemSize));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
     geo.computeBoundingSphere();
+    mergedShapes.set(key, geo);
     const one = new THREE.Mesh(geo, mat);
     one.castShadow = list.some((m) => m.castShadow); one.receiveShadow = true; one.renderOrder = list[0].renderOrder;
     for (const m of list) m.parent.remove(m);
@@ -153,7 +174,7 @@ export async function paintedCars(teams, { sponsors = true, light = false } = {}
       const k = CAR_LENGTH / Math.max(0.001, box.max.z - box.min.z);
       holder.scale.setScalar(k);
       holder.userData.real = true;
-      if (sponsors) addDecals(holder, team);
+      if (sponsors) addDecals(holder, team, made.info?.file);
       // One mesh per material: the body in its own (paint) frame, the lettering in the holder's
       mergeByMaterial(body);
       // Phones: no clear-coat layer, which roughly halves the paint's shader cost

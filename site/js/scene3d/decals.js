@@ -116,7 +116,8 @@ const SPOTS = {
 
 const ray = new THREE.Raycaster();
 /** Adds the team's sponsor names to a car (a holder in the race frame, +Z forward). */
-export function addDecals(car, team) {
+const placed = new Map(); // body + spot -> where the panel went, so each body is measured once
+export function addDecals(car, team, bodyKey = null) {
   const list = decalsFor(team);
   if (!list.length) return car;
   car.updateMatrixWorld(true);
@@ -151,10 +152,19 @@ export function addDecals(car, team) {
           const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(inv) : dir.clone().negate();
           return { at: hit.point.clone().applyMatrix4(inv), n };
         };
-        const mid = cast(origin);
-        if (!mid) continue;
         const w = spot.width, h = w / aspect;
         const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+        plane.renderOrder = 2; plane.castShadow = false; plane.receiveShadow = true;
+        const memo = bodyKey && `${bodyKey}|${d.where}|${s}`;
+        if (memo && placed.has(memo)) {
+          const at = placed.get(memo);
+          if (!at) continue;
+          plane.position.copy(at.p); plane.quaternion.copy(at.q);
+          group.add(plane);
+          continue;
+        }
+        const mid = cast(origin);
+        if (!mid) { if (memo) placed.set(memo, null); continue; }
         const out = dir.clone().negate();
         if (spot.from === "side") {
           // Lay the lettering along the chord between its two ends, so a curved sidepod doesn't swallow it
@@ -173,9 +183,7 @@ export function addDecals(car, team) {
           plane.up.set(0, 0, 1);
           plane.lookAt(plane.position.clone().add(out));
         }
-        plane.renderOrder = 2;
-        plane.castShadow = false;
-        plane.receiveShadow = true;
+        if (memo) placed.set(memo, { p: plane.position.clone(), q: plane.quaternion.clone() });
         group.add(plane);
       }
     }
