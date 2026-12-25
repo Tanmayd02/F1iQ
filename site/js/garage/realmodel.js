@@ -131,7 +131,9 @@ const MAP = { w: 768, h: 128, z0: -3, z1: 3, y1: 1.2 };
 function paintMap(scheme) {
   const { byRules, bodyPaint, defaultPod } = painter(scheme); const { w, h } = MAP; const data = new Uint8Array(w * h * 4 * 4);
   const tiles = [-1, 1].flatMap((k) => [[bodyPaint, k * 0.1], [byRules("pod", defaultPod, k * 0.6), 0]]); const c = new THREE.Color();
-  tiles.forEach(([colour, x], tile) => { for (let j = 0; j < h; j += 1) for (let i = 0; i < w; i += 1) { c.copy(colour(x, ((j + 0.5) / h) * MAP.y1, MAP.z0 + ((i + 0.5) / w) * (MAP.z1 - MAP.z0))).convertLinearToSRGB(); const at = ((tile * h + j) * w + i) * 4; data[at] = c.r * 255; data[at + 1] = c.g * 255; data[at + 2] = c.b * 255; data[at + 3] = 255; } });
+  // The rules hand back a few shared colour objects, so convert each one once (this map is ~400,000 pixels)
+  const rgb = new Map(); const bytes = (k) => { let v = rgb.get(k); if (!v) { c.copy(k).convertLinearToSRGB(); v = [c.r * 255, c.g * 255, c.b * 255]; rgb.set(k, v); } return v; };
+  tiles.forEach(([colour, x], tile) => { for (let j = 0; j < h; j += 1) { const y = ((j + 0.5) / h) * MAP.y1; for (let i = 0; i < w; i += 1) { const v = bytes(colour(x, y, MAP.z0 + ((i + 0.5) / w) * (MAP.z1 - MAP.z0))); const at = ((tile * h + j) * w + i) * 4; data[at] = v[0]; data[at + 1] = v[1]; data[at + 2] = v[2]; data[at + 3] = 255; } } });
   const t = new THREE.DataTexture(data, w, h * 4); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
 
