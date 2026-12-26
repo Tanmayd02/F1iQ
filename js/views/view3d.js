@@ -1,0 +1,621 @@
+// 3D view of a race weekend: the real track with elevation, every car in its team
+// colours, race replay or qualifying laps, and an onboard dashboard.
+import * as THREE from "../../vendor/three.min.js";
+import { load, esc, lapTime } from "../data.js";
+import { cleanup, onResize } from "../lifecycle.js";
+import { livery } from "../liveries.js";
+import { canRecord, startRecording } from "../video.js";
+import { buildCar } from "../scene3d/car.js";
+import { carFactory } from "../carmodels.js";
+import { addFullscreen, isFullscreen } from "../fullscreen.js";
+import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
+import { decorate, skyAndLight } from "../scene3d/scenery.js";
+import { loadRealCars, realCar } from "../scene3d/realcars.js";
+import { pitPath } from "../analysis/pitpath.js";
+import { buildPitLane } from "../scene3d/pitlane.js";
+import { lineCrossings, passed, positionAt, raceFinish } from "../analysis/motion.js";
+
+export { buildCar };
+
+const SPEEDS = [0.5, 1, 2, 5, 10, 20];
+const CAMERAS = [
+  ["chase", "Chase"],
+  ["tv", "TV"],
+  ["onboard", "Onboard"],
+  ["heli", "Helicopter"],
+  ["overview", "Whole track"],
+  ["free", "Free (drag)"],
+];
+
+// ------------------------------------------------------------------ view
+
+export async function render3d({ season, round, race, target, isCurrent }) {
+  target.innerHTML = '<div class="loading">Building the 3D track…</div>';
+  const pad = String(round).padStart(2, "0");
+  const [track, replay, quali, customCar] = await Promise.all([
+    load(`${season}/${pad}/track3d.json`),
+    race.has_replay ? load(`${season}/${pad}/replay.json`).catch(() => null) : null,
+    race.has_quali_telemetry ? load(`${season}/${pad}/quali.json`).catch(() => null) : null,
+    carFactory(),
+  ]);
+  if (!isCurrent()) return;
+
+  const modes = [];
+  if (replay) modes.push(["race", "Race"]);
+  if (quali) modes.push(["quali", "Qualifying laps"]);
+  let mode = modes[0]?.[0];
+  const mobile = window.matchMedia("(max-width: 640px)").matches;
+
+  target.innerHTML = `
+    <div class="panel view3d">
+      <div class="controls">
+        <div class="toggle" id="mode">${modes.map(([k, l]) => `<button data-mode="${k}" class="${k === mode ? "active" : ""}">${l}</button>`).join("")}</div>
+        <button class="btn primary" id="play">▶ Play</button>
+        <label>Speed <select id="speed"></select></label>
+        <label>Camera <select id="camera">${CAMERAS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+        <label>Follow <select id="follow"></select></label>
+        <label class="muted"><input type="checkbox" id="exaggerate"> Exaggerate hills</label>
+        <button class="btn" id="record" ${canRecord(document.createElement("canvas")) ? "" : "disabled"}>● Record</button>
+      </div>
+      <div class="stage3d" id="stage">
+        <canvas id="gl"></canvas>
+        <div class="hud-top" id="hud-top"></div>
+        <div class="tower3d" id="tower"></div>
+        <div class="dash" id="dash"></div>
+        <div class="stage-tools">
+          <button class="tool" id="t-play" title="Play or pause">▶</button>
+          <button class="tool" id="t-cam" title="Next camera">🎥</button>
+          <button class="tool" id="t-fs" title="Full screen">⛶</button>
+        </div>
+      </div>
+      <input type="range" class="scrubber" id="scrub" step="0.1">
+      <p class="note">Track shape and elevation come from a real pole lap in the F1 timing feed, and the cars move on their real recorded positions. Tap or click a car to follow it. Car colours are styled on each team's colours; they are not the official liveries.${mobile ? "" : ' Detailed car models by Dave Love, kevin and Abu Saif, <a href="assets/LICENSES.md">CC BY 4.0</a>.'}${mobile ? "" : " Drag to look around in Free camera mode, scroll to zoom."}</p>
+    </div>`;
+
+  const canvas = target.querySelector("#gl");
+  const stage = target.querySelector("#stage");
+  const renderer = createRenderer(canvas, mobile);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 12000);
+  const { sun, sunDirection } = skyAndLight(scene, renderer, { mobile });
+
+  let exaggerate = 1;
+  let points; let trackGroup; let locate; let cumulative;
+  const grassMap = canvasTexture(256, (ctx, size) => {
+    noise(ctx, size, "#ffffff", 90, 12000);
+    for (let i = 0; i < size; i += 32) { ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(0, i, size, 16); }
+  });
+  grassMap.repeat.set(1, 1);
+  let terrain; let trees;
+  /** Height of the road beside a point, blended between track points so cars don't step up and down. */
+  const roadAt = (idx, x, z) => {
+    const n = points.length;
+    const here = points[idx]; const next = points[(idx + 1) % n]; const prev = points[(idx - 1 + n) % n];
+    const along = (a, b) => ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1);
+    const forward = along(here, next);
+    const [a, b, f] = forward >= 0 ? [here, next, Math.min(1, forward)] : [prev, here, Math.max(0, Math.min(1, along(prev, here)))];
+    return a.y + (b.y - a.y) * f;
+  };
+
+  // Monaco's scene stays as it is.
+  const monaco = /monaco/i.test(race.name);
+  let pitLane = null;
+  const buildScene = () => {
+    if (trackGroup) scene.remove(trackGroup);
+    if (terrain) scene.remove(terrain);
+    if (trees) scene.remove(trees);
+    points = trackPoints(track, exaggerate);
+    trackGroup = buildTrack(points, track.corners);
+    scene.add(trackGroup);
+    locate = makeLocator(points);
+    cumulative = [0];
+    for (let i = 1; i < points.length; i += 1) cumulative.push(cumulative[i - 1] + points[i].distanceTo(points[i - 1]));
+    terrain = buildTerrain(points, grassMap);
+    scene.add(terrain.mesh);
+    trees = buildTrees(points, terrain.heightAt, mobile ? 350 : 1100);
+    scene.add(trees);
+    const lane = replay && !monaco ? (pitLane ||= pitPath(replay, race.sessions.race?.pits, points)) : null;
+    if (lane) trackGroup.add(buildPitLane(lane, (x, z) => roadAt(locate(x, z), x, z)));
+    decorate(trackGroup, points, track.corners, { mobile, heightAt: terrain.heightAt });
+  };
+  buildScene();
+
+  // Orbit controls for the free camera
+  const { OrbitControls } = THREE;
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI / 2 - 0.08;
+  controls.minDistance = 6;
+  controls.enabled = false;
+  const center = new THREE.Vector3();
+  points.forEach((p) => center.add(p));
+  center.divideScalar(points.length);
+  const radius = Math.max(...points.map((p) => p.distanceTo(center)));
+  scene.fog.near = radius * 1.2;
+  scene.fog.far = Math.max(radius * 6, radius + 3600);
+  scene.add(buildHorizon(center, radius, Math.min(...points.map((p) => p.y))));
+
+  // ------------------------------------------------------------ cars
+  const driverColor = (code) => race.drivers[code]?.color || "#888888";
+  const teamOf = (code) => race.drivers[code]?.team || "";
+  let cars = [];
+  let tMin = 0; let tMax = 1; let t = 0; let playing = false; let speed = 1;
+  let followCode = null;
+  let cameraMode = "chase";
+
+  const clearCars = () => { cars.forEach((c) => scene.remove(c.group)); cars = []; };
+
+  const makeCar = (code) => {
+    const group = new THREE.Group();
+    // A car model you loaded yourself replaces every car when you chose "Every car".
+    const simple = customCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number }, false);
+    const model = new THREE.Group();
+    model.userData.wheels = simple.userData.wheels;
+    model.add(simple, contactShadow());
+    group.add(model);
+    const label = labelSprite(code, driverColor(code));
+    label.position.y = 3.2;
+    group.add(label);
+    scene.add(group);
+    model.traverse((m) => { m.userData.code = code; });
+    return { code, group, model, simple, detailed: null, label, heading: 0, speed: 0, out: false };
+  };
+
+  // Computers get the detailed car models from the race game once they have downloaded, for cars near the camera
+  // only: from further away they look the same and would cost a lot of drawing. Monaco keeps its own look.
+  let templates = null;
+  const wantsDetail = !mobile && !monaco && !navigator.connection?.saveData;
+  const DETAIL_WITHIN = 90;
+  const swapDetail = () => {
+    if (!templates) return;
+    let made = false;
+    for (const car of cars) {
+      const near = car.group.visible && car.group.position.distanceTo(camera.position) < DETAIL_WITHIN;
+      if (near && !car.detailed && !made && !car.simple.userData.custom) { // one new car a frame, so there is no hitch
+        made = true;
+        car.detailed = realCar(templates, teamOf(car.code), livery(teamOf(car.code), driverColor(car.code)));
+        car.detailed.traverse((m) => { m.userData.code = car.code; });
+        car.model.add(car.detailed);
+      }
+      if (!car.detailed) continue;
+      car.detailed.visible = near;
+      car.simple.visible = !near;
+    }
+  };
+
+  const setupRace = () => {
+    clearCars();
+    const finishers = (race.results.race || []).map((r) => r.driver_code);
+    const codes = Object.keys(replay.cars).sort((a, b) => (finishers.indexOf(a) + 1 || 99) - (finishers.indexOf(b) + 1 || 99));
+    cars = codes.map(makeCar);
+    tMin = (replay.race_start ?? replay.start) - 30;
+    tMax = replay.end;
+    t = tMin;
+    followCode = followCode && codes.includes(followCode) ? followCode : codes[0];
+    SPEEDS.splice(0, SPEEDS.length, 1, 2, 5, 10, 20, 50);
+    speed = 5;
+  };
+
+  const setupQuali = () => {
+    clearCars();
+    const order = race.qualifying.map((q) => q.driver_code).filter((c) => quali.laps[c]);
+    cars = order.map(makeCar);
+    tMin = -1;
+    tMax = Math.max(...order.map((c) => quali.laps[c].lap_time)) + 2;
+    t = tMin;
+    followCode = followCode && order.includes(followCode) ? followCode : order[0];
+    SPEEDS.splice(0, SPEEDS.length, 0.25, 0.5, 1, 2);
+    speed = 1;
+  };
+
+  const raceSample = (car, time) => {
+    const p = positionAt(replay.cars[car.code], replay.step, time);
+    return p && [p[0] / 10, -p[1] / 10];
+  };
+
+  const crossings = replay ? Object.fromEntries(Object.keys(replay.cars).map((code) => [code, lineCrossings(replay.lap_ends[code])])) : {};
+  const finish = raceFinish(race.results.race, crossings, replay?.end ?? 0);
+  const lapsDone = (code, time) => passed(crossings[code], time);
+  // The result knows the distance. The timing feed adds the lap back to the pits at some races.
+  const totalLaps = Math.max(0, ...(race.results.race || []).map((r) => r.laps || 0)) || race.strategy?.laps || (replay ? Math.max(...Object.values(replay.lap_ends).map((l) => l.length)) : 0);
+
+  const updateCars = (dt = 0) => {
+    for (const car of cars) {
+      let pos; let ahead;
+      let tele = null;
+      if (mode === "race") {
+        pos = raceSample(car, t);
+        ahead = raceSample(car, t + 0.2);
+        const data = replay.cars[car.code];
+        const lastSample = data.t0 + (data.x.length - 1) * replay.step;
+        car.out = !finish.finished(car.code, t) && (!pos || t > lastSample - 2 || finish.official(t));
+        if (pos && ahead) { // over a second, so the number on the dash is steady
+          const [from, to] = [raceSample(car, t - 0.5) || pos, raceSample(car, t + 0.5) || ahead];
+          car.speed = Math.hypot(to[0] - from[0], to[1] - from[1]) * 3.6;
+        }
+      } else {
+        const lap = quali.laps[car.code];
+        const time = Math.max(0, Math.min(t, lap.lap_time));
+        const at = (tt) => [interp(lap.t, lap.x, tt) / 10, -interp(lap.t, lap.y, tt) / 10];
+        pos = at(time);
+        ahead = at(Math.min(time + 0.2, lap.lap_time));
+        if (ahead[0] === pos[0] && ahead[1] === pos[1]) ahead = null;
+        const d = interp(lap.t, lap.d, time);
+        tele = {
+          speed: interp(lap.d, lap.speed, d), gear: interp(lap.d, lap.gear, d), rpm: interp(lap.d, lap.rpm, d),
+          throttle: interp(lap.d, lap.throttle, d), brake: interp(lap.d, lap.brake, d),
+          drs: lap.drs?.length ? interp(lap.d, lap.drs, d) : 0, d, finished: t >= lap.lap_time, lapTime: lap.lap_time, time,
+        };
+        car.speed = tele.speed;
+        car.out = false;
+      }
+      car.tele = tele;
+      car.group.visible = Boolean(pos) && !car.out;
+      if (!pos) continue;
+      const idx = locate(pos[0], pos[1]);
+      const y = roadAt(idx, pos[0], pos[1]);
+      car.group.position.set(pos[0], y + 0.08, pos[1]);
+      // Face the way the car is moving; when it is parked or crawling (grid, pit lane), face along the track.
+      const moved = ahead ? Math.hypot(ahead[0] - pos[0], ahead[1] - pos[1]) : 0;
+      let target;
+      if (moved > 0.6) target = Math.atan2(ahead[0] - pos[0], ahead[1] - pos[1]);
+      else {
+        const a = points[idx]; const b = points[(idx + 2) % points.length];
+        target = Math.atan2(b.x - a.x, b.z - a.z);
+      }
+      {
+        let diff = target - car.heading;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        // Smoothed in race time, so it looks the same at 30 and 144 frames a second and at every speed.
+        car.heading += diff * (dt ? 1 - Math.exp(-dt * 9) : 1);
+      }
+      car.model.rotation.y = car.heading;
+      if (car.lastPos && car.model.userData.wheels) {
+        const moved = Math.hypot(pos[0] - car.lastPos[0], pos[1] - car.lastPos[1]);
+        if (moved < 30) car.model.userData.wheels.forEach((w) => { w.rotation.x += moved / 0.36; });
+      }
+      car.lastPos = pos;
+      // Pitch with the slope of the track
+      const next = points[(idx + 2) % points.length];
+      const prev = points[(idx - 2 + points.length) % points.length];
+      const pitch = -Math.atan2(next.y - prev.y, next.distanceTo(prev)) * Math.cos(car.heading - Math.atan2(next.x - prev.x, next.z - prev.z));
+      car.model.rotation.x += (pitch - car.model.rotation.x) * (dt ? 1 - Math.exp(-dt * 6) : 1);
+      car.trackIndex = idx;
+    }
+  };
+
+  // Running order for the tower
+  const slots = Object.fromEntries((race.results.race || []).map((r) => [r.driver_code, r.grid_position || 99]));
+  const gridSlot = (code) => slots[code] ?? 99;
+  const order = () => {
+    if (mode === "race") {
+      if (finish.official(t)) return cars.map((car) => ({ code: car.code, out: car.out, laps: totalLaps })).sort((a, b) => finish.place(a.code) - finish.place(b.code));
+      const forming = t < (replay.race_start ?? replay.start) + 5; // nobody has gone anywhere yet: list them as they line up
+      return cars.map((car) => {
+        const laps = lapsDone(car.code, t);
+        const fraction = car.trackIndex != null ? cumulative[car.trackIndex] / cumulative[cumulative.length - 1] : 0;
+        const lastEnd = laps ? crossings[car.code][laps - 1] : null;
+        const adj = lastEnd != null && t - lastEnd < 8 && fraction > 0.8 ? 0 : fraction;
+        return { code: car.code, out: car.out, progress: finish.finished(car.code, t) ? laps - (lastEnd || 0) / 1e8 : laps + adj, laps };
+      }).sort((a, b) => (forming ? gridSlot(a.code) - gridSlot(b.code) : 0) || (a.out - b.out) || (b.progress - a.progress));
+    }
+    return cars.map((car) => ({ code: car.code, out: false, progress: car.tele.finished ? 1e6 - car.tele.lapTime : car.tele.d, tele: car.tele }))
+      .sort((a, b) => b.progress - a.progress);
+  };
+
+  // ------------------------------------------------------------ camera
+  // TV camera positions: close to the track and fairly low, so hills and cars keep their depth.
+  // Each spot tries a few places and keeps the first with a clear view of its stretch of track.
+  const tvCache = new Map();
+  const sightRay = new THREE.Raycaster();
+  const blocked = (from, to) => {
+    const dir = to.clone().sub(from);
+    const dist = dir.length();
+    sightRay.set(from, dir.normalize());
+    sightRay.far = dist - 4;
+    const hits = sightRay.intersectObjects([trackGroup, terrain.mesh], true);
+    return hits.some((h) => !(h.object.material?.alphaTest > 0) && !h.object.isSprite && !h.object.isInstancedMesh);
+  };
+  const tvSpot = (spot, sp, side, inside) => {
+    if (tvCache.has(spot)) return tvCache.get(spot).clone();
+    const n = points.length;
+    const targets = [-14, 0, 14].map((o) => points[(spot + o + n) % n].clone().add(new THREE.Vector3(0, 1, 0)));
+    const options = [[30, 9], [-30, 9], [22, 8], [-22, 8], [30, 15], [-30, 15], [16, 20]]; // high enough to see over the fence
+    let best = null;
+    for (const [dist, height] of options) {
+      const pos = sp.clone().addScaledVector(side, dist * inside).add(new THREE.Vector3(0, height, 0));
+      // Also keep clear of buildings right next to the camera
+      const crowded = Array.from({ length: 8 }, (_, k) => pos.clone().add(new THREE.Vector3(Math.cos(k * Math.PI / 4) * 14, -1, Math.sin(k * Math.PI / 4) * 14)))
+        .some((q) => blocked(pos, q.clone().addScaledVector(q.clone().sub(pos).normalize(), 4)));
+      if (!crowded && !targets.some((tp) => blocked(pos, tp))) { best = pos; break; }
+    }
+    if (!best) best = sp.clone().addScaledVector(side, 16 * inside).add(new THREE.Vector3(0, 20, 0));
+    tvCache.set(spot, best);
+    return best.clone();
+  };
+  const camPos = new THREE.Vector3();
+  const camLook = new THREE.Vector3();
+  let firstFrame = true;
+  const updateCamera = (dt) => {
+    const car = cars.find((c) => c.code === followCode && c.group.visible) || cars.find((c) => c.group.visible);
+    if (cameraMode === "overview") {
+      camera.position.copy(center).add(new THREE.Vector3(0, radius * 2.1, radius * 0.3));
+      camera.lookAt(center);
+      camera.fov = 50; camera.updateProjectionMatrix();
+      return;
+    }
+    if (cameraMode === "free" || !car) {
+      controls.update();
+      return;
+    }
+    const p = car.group.position;
+    const h = car.heading;
+    const forward = new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
+    let want; let look;
+    if (cameraMode === "chase") {
+      // Low and close behind the car, like a TV chase camera
+      want = p.clone().addScaledVector(forward, -7.6).add(new THREE.Vector3(0, 2.1, 0));
+      look = p.clone().addScaledVector(forward, 14).add(new THREE.Vector3(0, 0.9, 0));
+    } else if (cameraMode === "onboard") {
+      want = p.clone().addScaledVector(forward, 0.05).add(new THREE.Vector3(0, car.detailed?.visible ? 1.32 : 1.15, 0));
+      look = p.clone().addScaledVector(forward, 30).add(new THREE.Vector3(0, 0.6, 0));
+    } else if (cameraMode === "heli") {
+      want = p.clone().addScaledVector(forward, -60).add(new THREE.Vector3(30, 70, 0));
+      look = p.clone();
+    } else {
+      // TV: fixed trackside cameras that cut as the car passes
+      const n = points.length;
+      const spot = Math.floor(((car.trackIndex ?? 0) + 10) / 40) * 40 % n;
+      const sp = points[spot];
+      const a = points[(spot + 1) % n];
+      const side = new THREE.Vector3(-(a.z - sp.z), 0, a.x - sp.x).normalize();
+      // Stand on the inside of the corner, away from the grandstands (pit side on straights).
+      const b0 = points[(spot - 3 + n) % n]; const b1 = points[(spot + 3) % n];
+      const turn = (sp.x - b0.x) * (b1.z - sp.z) - (sp.z - b0.z) * (b1.x - sp.x);
+      const inside = Math.abs(turn) > 40 ? Math.sign(turn) : -1;
+      want = tvSpot(spot, sp, side, inside);
+      look = p.clone().add(new THREE.Vector3(0, 0.8, 0));
+      camPos.copy(want);
+    }
+    // Chase and onboard cameras are fixed to the car (its heading is already smoothed).
+    const rigid = cameraMode === "onboard" || cameraMode === "chase" || firstFrame;
+    camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 4 * Math.max(1, playing ? speed : 1)));
+    // At 5x or 20x the car covers far more ground a second, so the camera has to turn faster to hold it.
+    camLook.lerp(look, rigid ? 1 : 1 - Math.exp(-dt * 12 * Math.max(1, playing ? speed : 1)));
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    camera.fov = cameraMode === "tv" ? Math.max(24, Math.min(55, 700 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 50 : 55;
+    camera.updateProjectionMatrix();
+    firstFrame = false;
+    for (const other of cars) {
+      const distance = other.group.position.distanceTo(camera.position);
+      other.label.visible = distance > 18 && !(cameraMode === "onboard" && other === car);
+      // Qualifying laps overlap on track: fade cars that would block the onboard view.
+      if ((cameraMode === "onboard" || (mode === "quali" && cameraMode === "chase")) && other !== car && other.group.position.distanceTo(p) < 12) other.group.visible = false;
+    }
+    sun.position.copy(p).addScaledVector(sunDirection, 300);
+    sun.target.position.copy(p);
+  };
+
+  // ------------------------------------------------------------ HUD
+  const hudTop = target.querySelector("#hud-top");
+  const tower = target.querySelector("#tower");
+  const dash = target.querySelector("#dash");
+  let lastHud = 0;
+  const drawHud = () => {
+    const rows = order();
+    const leader = rows[0];
+    if (mode === "race") {
+      const lap = Math.min(totalLaps, (leader?.laps || 0) + 1);
+      hudTop.innerHTML = `<b>${esc(race.name.toUpperCase())}</b><span>${t < (replay.race_start ?? replay.start) ? "FORMATION" : `LAP ${lap}/${totalLaps}`}</span>`;
+    } else {
+      hudTop.innerHTML = `<b>${esc(race.name.toUpperCase())}</b><span>QUALIFYING · ${lapTime(Math.max(0, t))}</span>`;
+    }
+    const maxRows = mobile ? (isFullscreen(stage) ? 6 : 3) : 20;
+    const shown = rows.slice(0, maxRows);
+    if (followCode && !shown.some((r) => r.code === followCode)) {
+      const r = rows.find((x) => x.code === followCode);
+      if (r) shown.push(r);
+    }
+    tower.innerHTML = shown.map((r) => {
+      const i = rows.indexOf(r);
+      let gap = "";
+      if (mode === "quali") {
+        const fastest = Math.min(...cars.map((c) => quali.laps[c.code].lap_time));
+        gap = r.tele.finished ? (i === 0 && r.tele.lapTime === fastest ? lapTime(r.tele.lapTime) : `+${(r.tele.lapTime - fastest).toFixed(3)}`) : `${Math.round(r.tele.speed)}`;
+      } else if (r.out) gap = "OUT";
+      return `<div class="row ${r.code === followCode ? "sel" : ""} ${r.out ? "out" : ""}" data-code="${r.code}"><b>${i + 1}</b><i style="background:${driverColor(r.code)}"></i><span>${r.code}</span><em>${gap}</em></div>`;
+    }).join("");
+
+    const car = cars.find((c) => c.code === followCode);
+    if (!car) { dash.innerHTML = ""; return; }
+    const place = rows.findIndex((r) => r.code === car.code) + 1;
+    const tele = car.tele;
+    const speedKmh = Math.round(tele ? tele.speed : car.speed);
+    const rpm = tele?.rpm ?? 0;
+    const lights = 15;
+    const lit = tele ? Math.max(0, Math.min(lights, Math.round(((rpm - 9500) / 2800) * lights))) : 0;
+    dash.innerHTML = `
+      <div class="dash-name"><i style="background:${driverColor(car.code)}"></i>${esc(race.drivers[car.code]?.name || car.code)}</div>
+      ${tele ? `<div class="revs">${Array.from({ length: lights }, (_, i) => `<span class="${i < lit ? (i < 5 ? "g" : i < 10 ? "r" : "b") : ""}"></span>`).join("")}</div>` : ""}
+      <div class="dash-main"><div><div class="big">${speedKmh}</div><div class="unit">KM/H</div></div>
+      ${tele ? `<div><div class="big">${Math.round(tele.gear) || "N"}</div><div class="unit">GEAR</div></div>` : `<div><div class="big">P${place}</div><div class="unit">POSITION</div></div>`}
+      ${tele ? `<div class="pedals"><div class="bar"><span class="thr" style="height:${Math.round(tele.throttle)}%"></span></div><div class="bar"><span class="brk" style="height:${tele.brake > 0 ? 100 : 0}%"></span></div></div>
+      <div class="drs ${tele.drs >= 10 ? "on" : ""}">DRS</div>` : ""}</div>
+      ${tele ? `<div class="unit">${Math.round(rpm)} RPM</div>` : '<div class="unit">Gear, revs and pedals are only published for qualifying laps</div>'}`;
+  };
+
+  // ------------------------------------------------------------ controls
+  const speedSelect = target.querySelector("#speed");
+  const followSelect = target.querySelector("#follow");
+  const scrub = target.querySelector("#scrub");
+  const playButton = target.querySelector("#play");
+  const toolPlay = target.querySelector("#t-play");
+  const setPlaying = (v) => { playing = v; playButton.textContent = playing ? "❚❚ Pause" : "▶ Play"; toolPlay.textContent = playing ? "❚❚" : "▶"; };
+  const refreshControls = () => {
+    speedSelect.innerHTML = SPEEDS.map((s) => `<option value="${s}" ${s === speed ? "selected" : ""}>${s}×</option>`).join("");
+    followSelect.innerHTML = cars.map((c) => `<option value="${c.code}" ${c.code === followCode ? "selected" : ""}>${c.code}</option>`).join("");
+    scrub.min = tMin; scrub.max = tMax; scrub.value = t;
+  };
+  const setMode = (m) => {
+    mode = m;
+    target.querySelectorAll("#mode button").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+    if (m === "race") setupRace(); else setupQuali();
+    setPlaying(false);
+    firstFrame = true;
+    refreshControls();
+    updateCars();
+    drawHud();
+  };
+  target.querySelectorAll("#mode button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  playButton.addEventListener("click", () => { if (t >= tMax) t = tMin; setPlaying(!playing); });
+  speedSelect.addEventListener("change", () => { speed = Number(speedSelect.value); });
+  followSelect.addEventListener("change", () => { followCode = followSelect.value; firstFrame = true; drawHud(); });
+  toolPlay.addEventListener("click", (e) => { e.stopPropagation(); playButton.click(); });
+  target.querySelector("#t-cam").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const select = target.querySelector("#camera");
+    select.selectedIndex = (select.selectedIndex + 1) % select.options.length;
+    select.dispatchEvent(new Event("change"));
+  });
+  addFullscreen(stage, target.querySelector("#t-fs"), () => { resize(); firstFrame = true; });
+  target.querySelector("#camera").addEventListener("change", (e) => {
+    cameraMode = e.target.value;
+    controls.enabled = cameraMode === "free";
+    if (cameraMode === "free") {
+      const car = cars.find((c) => c.code === followCode);
+      controls.target.copy(car ? car.group.position : center);
+      camera.fov = 55; camera.updateProjectionMatrix();
+    }
+    firstFrame = true;
+  });
+  target.querySelector("#exaggerate").addEventListener("change", (e) => { exaggerate = e.target.checked ? 3 : 1; buildScene(); tvCache.clear(); firstFrame = true; updateCars(); });
+  scrub.addEventListener("input", () => { t = Number(scrub.value); firstFrame = true; updateCars(); drawHud(); });
+  tower.addEventListener("pointerdown", (e) => {
+    const row = e.target.closest(".row");
+    if (!row) return;
+    followCode = row.dataset.code; followSelect.value = followCode; firstFrame = true; drawHud();
+  });
+  // Click a car in the scene to follow it
+  const raycaster = new THREE.Raycaster();
+  let downAt = null;
+  canvas.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) return;
+    const rect = canvas.getBoundingClientRect();
+    const pointer = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects(cars.filter((c) => c.group.visible).map((c) => c.model), true)[0];
+    if (hit?.object.userData.code) {
+      followCode = hit.object.userData.code; followSelect.value = followCode; firstFrame = true; drawHud();
+    }
+  });
+  let stopRecording = null;
+  const recordButton = target.querySelector("#record");
+  recordButton.addEventListener("click", async () => {
+    if (stopRecording) {
+      const stop = stopRecording; stopRecording = null;
+      recordButton.textContent = "● Record";
+      await stop();
+      return;
+    }
+    stopRecording = startRecording(canvas, `f1iq-${season}-r${round}-3d-${mode}`);
+    recordButton.textContent = "■ Stop";
+    setPlaying(true);
+  });
+
+  // Draw only when something can have changed: playing, looking around, or just after any input.
+  let awakeUntil = performance.now() + 4000;
+  const wake = (ms = 1500) => { awakeUntil = Math.max(awakeUntil, performance.now() + ms); };
+  ["pointerdown", "pointermove", "wheel", "input", "change", "click", "keydown"].forEach((type) => target.addEventListener(type, () => wake(), { passive: true, capture: true }));
+  let onScreen = true;
+  const watcher = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
+  watcher?.observe(stage);
+
+  // Hold a steady frame rate: lose a little sharpness when the computer or phone can't keep up, and take it back when it can.
+  const sharpest = renderer.getPixelRatio();
+  const softest = Math.min(sharpest, mobile ? 1.25 : 1);
+  let ratio = sharpest; let slow = 0; let quick = 0; let average = 16;
+  const keepSmooth = (ms) => {
+    if (ms > 200 || stopRecording) return; // a one-off stall, or a recording that must keep its size
+    average += (ms - average) * 0.05;
+    slow = average > 22 ? slow + 1 : 0;
+    quick = average < 17.5 ? quick + 1 : 0;
+    const next = slow > 45 ? Math.max(softest, ratio - 0.25) : quick > 900 ? Math.min(sharpest, ratio + 0.25) : ratio;
+    if (next === ratio) return;
+    ratio = next; slow = 0; quick = 0;
+    renderer.setPixelRatio(ratio);
+    resize();
+  };
+
+  const resize = () => {
+    wake();
+    const full = isFullscreen(stage);
+    const width = full ? window.innerWidth : stage.clientWidth;
+    // Phones get a tall stage; computers a wide one
+    const height = full ? window.innerHeight
+      : mobile ? Math.round(Math.max(380, Math.min(window.innerHeight * 0.66, width * 1.3)))
+        : Math.round(Math.max(320, Math.min(window.innerHeight * 0.72, width * 0.6)));
+    stage.style.height = full ? "" : `${height}px`;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  };
+
+  // Free camera starts over the whole track
+  camera.position.copy(center).add(new THREE.Vector3(0, radius * 1.1, radius * 0.9));
+  controls.target.copy(center);
+
+  setMode(mode);
+  resize();
+  if (wantsDetail) {
+    loadRealCars().then(async (found) => {
+      if (!found || !isCurrent()) return;
+      // Get the graphics card ready before showing them.
+      for (const template of Object.values(found)) await renderer.compileAsync?.(template, camera, scene);
+      templates = found; wake();
+    }).catch(() => {});
+  }
+  let frame;
+  let previous = performance.now();
+  let drawnLast = false;
+  const tick = (now) => {
+    frame = requestAnimationFrame(tick);
+    const dt = Math.min(0.1, (now - previous) / 1000);
+    const ms = now - previous;
+    previous = now;
+    const drawing = onScreen && (playing || now < awakeUntil);
+    if (drawing && drawnLast) keepSmooth(ms);
+    drawnLast = drawing;
+    if (!drawing && !(playing && stopRecording)) return;
+    if (playing) {
+      t += dt * speed;
+      if (t >= tMax) { t = tMax; setPlaying(false); }
+      updateCars(dt * speed);
+      scrub.value = t;
+    }
+    updateCamera(dt);
+    if (scene.userData.sky) scene.userData.sky.position.copy(camera.position);
+    // Cars far from the camera are drawn larger so they stay visible on the whole-track views.
+    for (const car of cars) {
+      const s = Math.min(10, Math.max(1, car.group.position.distanceTo(camera.position) / 90));
+      car.model.scale.setScalar(s);
+      car.label.position.y = 2.4 * s;
+      const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((55 * Math.PI) / 360);
+      car.label.scale.set(0.075 * k, 0.028 * k, 1);
+    }
+    swapDetail();
+    if (now - lastHud > 200) { drawHud(); lastHud = now; }
+    renderer.render(scene, camera);
+  };
+  frame = requestAnimationFrame(tick);
+  cleanup.push(() => {
+    cancelAnimationFrame(frame);
+    watcher?.disconnect();
+    if (stopRecording) stopRecording();
+    controls.dispose();
+    renderer.dispose();
+  });
+  onResize(resize);
+}

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex"><title>F1IQ · Who logged in</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:900px;padding:20px 16px 60px;background:#0a1022;color:#eef2ff;font:15px/1.45 "Titillium Web",system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
+h1{font-size:26px}h2{font-size:19px;margin:28px 0 8px}p{color:#9aa8cc}
+section,form{background:#111a33;border:1px solid #27355c;border-radius:10px;padding:16px;overflow-x:auto}
+table{width:100%;border-collapse:collapse}th{text-align:left;color:#9aa8cc;font-size:13px}td,th{padding:7px 10px 7px 0;border-bottom:1px solid #27355c}
+input{padding:10px 12px;font:inherit;font-size:16px;color:inherit;background:#1a2545;border:1px solid #27355c;border-radius:8px}
+button{padding:8px 12px;font:inherit;font-weight:600;color:inherit;background:#1a2545;border:1px solid #27355c;border-radius:8px;cursor:pointer;margin-right:6px}
+.code{font-family:ui-monospace,monospace;letter-spacing:2px}.off{opacity:.5}#error{color:#ff8f8f;font-weight:600}[hidden]{display:none}
+</style></head><body>
+<h1>Who logged in</h1><p id="error" role="alert"></p>
+<form id="login" hidden><p>Enter your owner code.</p><input name="code" type="password" autocomplete="current-password" aria-label="Owner code"> <button>Open</button></form>
+<div id="all" hidden>
+<h2>Logins</h2><section><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Device</th><th>Place</th></tr></thead><tbody id="visits"></tbody></table></section>
+<h2>Accounts</h2><p>Blocking someone locks them out the next time they open the site after an hour. Removing an account lets them sign up again, for example after a forgotten password.</p>
+<section><table><thead><tr><th>Name</th><th>Since</th><th></th></tr></thead><tbody id="people"></tbody></table></section>
+<div id="codes-part"><h2>Sign-up codes</h2><p>New people need one of these to create an account.</p>
+<section><table><tbody id="codes"></tbody></table><p><input id="note" maxlength="60" placeholder="Who is it for?" aria-label="Who is it for?"> <button id="new">Make a new code</button></p></section></div>
+<p><button id="out">Log out</button></p></div>
+<script>
+const $=(id)=>document.getElementById(id);const when=(at)=>new Date(at).toLocaleString([],{dateStyle:"medium",timeStyle:"short"});
+const row=(cells,off)=>{const tr=document.createElement("tr");if(off)tr.className="off";for(const c of cells){const td=document.createElement("td");td.append(...(Array.isArray(c)?c:[c]));tr.append(td)}return tr};
+const btn=(text,run)=>{const b=document.createElement("button");b.textContent=text;b.onclick=run;return b};
+async function call(data){$("error").textContent="";try{const r=await fetch("/api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const a=await r.json();
+if(a.reason==="admin"){$("login").hidden=false;$("all").hidden=true;return null}
+if(!a.ok){$("error").textContent=a.reason==="code"?"That owner code isn't right.":a.reason==="setup"?"The login isn't set up yet.":"That didn't work. Try again.";return null}return a}
+catch{$("error").textContent="Couldn't reach the site. Try again.";return null}}
+async function act(data){const a=await call(data);if(!a)return;$("login").hidden=true;$("all").hidden=false;$("codes-part").hidden=!a.needCode;
+$("visits").replaceChildren(...a.visits.map((v)=>row([when(v.at),v.name,v.kind,v.device+", "+v.browser,[v.city,v.country].filter(Boolean).join(", ")||"Unknown"])));
+$("people").replaceChildren(...a.people.sort((x,y)=>y.created-x.created).map((p)=>row([p.first+" "+p.last,when(p.created),[btn(p.on?"Block":"Unblock",()=>act({action:"switch-person",id:p.id})),btn("Remove",()=>{if(confirm("Remove "+p.first+" "+p.last+"'s account?"))act({action:"remove-person",id:p.id})})]],!p.on)));
+$("codes").replaceChildren(...a.codes.map((c)=>{const code=document.createElement("span");code.className="code";code.textContent=c.code;return row([code,c.note,[btn(c.on?"Switch off":"Switch on",()=>act({action:"switch-code",code:c.code}))]],!c.on)}))}
+$("login").onsubmit=async(e)=>{e.preventDefault();if(await call({action:"login",code:e.target.elements.code.value}))act({action:"list"})};
+$("new").onclick=()=>{act({action:"new-code",note:$("note").value});$("note").value=""};
+$("out").onclick=async()=>{if(await call({action:"logout"}))location.reload()};act({action:"list"});
+</script></body></html>
