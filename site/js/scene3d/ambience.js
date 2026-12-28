@@ -8,20 +8,42 @@ const HAZE = { clear: 1, tropical: 1.15, desertDay: 1.3, golden: 1.4, overcast: 
 export function addHaze(scene, { sky, radius, groundY }) {
   const thickness = (0.19 / radius) * (HAZE[sky] || 1);
   scene.fog = new THREE.FogExp2(scene.fog.color.clone(), thickness);
-  return (camera) => {
+  return (camera, damp = 0) => {
     const height = Math.max(0, camera.position.y - groundY - 60);
-    scene.fog.density = thickness / (1 + (height / radius) * 1.6);
+    scene.fog.density = (thickness * (1 + damp * 2.6)) / (1 + (height / radius) * 1.6);
   };
 }
 
 /** Fills the shade and calms the sky, which was so bright by day that it came out white. */
 export function balanceDaylight({ scene, renderer, sun, sky: weather }) {
-  const grey = weather === "overcast";
+  const grey = weather === "overcast"; const cover = { value: grey ? 0.82 : 0 };
   const sky = scene.userData.sky?.material;
-  if (sky) { sky.fragmentShader = sky.fragmentShader.replace("vec4( texColor, 1.0 )", grey ? "vec4( mix( vec3( 0.60, 0.65, 0.70 ), texColor * 0.42, 0.18 ), 1.0 )" : "vec4( texColor * 0.42, 1.0 )"); sky.needsUpdate = true; }
+  if (sky) {
+    sky.uniforms.cover = cover;
+    sky.fragmentShader = `uniform float cover;\n${sky.fragmentShader.replace("vec4( texColor, 1.0 )", "vec4( mix( texColor * 0.42, vec3( 0.60, 0.65, 0.70 ), cover ), 1.0 )")}`;
+    sky.needsUpdate = true;
+  }
   scene.traverse((o) => { if (o.isHemisphereLight) o.intensity = Math.max(0.7, o.intensity * 2.2); });
   if (grey) { sun.intensity *= 0.55; sun.color.set("#eef2f6"); } // cloud spreads the light, so shadows are faint
   renderer.toneMappingExposure *= 1.18;
+}
+
+/** Rain clouds over whatever the sky was. Returns set(amount), 0 to 1. */
+export function rainClouds({ scene, renderer, sun, clouds, night }) {
+  const cover = scene.userData.sky?.material.uniforms.cover;
+  const dry = { sun: sun.intensity, colour: sun.color.clone(), fog: scene.fog.color.clone(), exposure: renderer.toneMappingExposure, cover: cover?.value ?? 0, cloud: clouds?.[0]?.material.color.clone() };
+  const wetSun = new THREE.Color("#e8edf2"); const wetFog = new THREE.Color(night ? "#141b27" : "#98a2ad"); const wetCloud = new THREE.Color("#8f979f");
+  let last = -1;
+  return (amount) => {
+    const k = Math.min(1, Math.max(0, amount));
+    if (Math.abs(k - last) < 0.004) return;
+    last = k;
+    sun.intensity = dry.sun * (1 - (night ? 0.12 : 0.62) * k); sun.color.copy(dry.colour).lerp(wetSun, k);
+    scene.fog.color.copy(dry.fog).lerp(wetFog, k);
+    renderer.toneMappingExposure = dry.exposure * (1 - 0.1 * k);
+    if (cover) cover.value = dry.cover + (0.95 - dry.cover) * k;
+    if (dry.cloud) clouds[0].material.color.copy(dry.cloud).lerp(wetCloud, k);
+  };
 }
 
 const hash = (x, z) => { const h = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return h - Math.floor(h); };

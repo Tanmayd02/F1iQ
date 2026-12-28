@@ -11,9 +11,11 @@ import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { LOOKS, applyTheme, circuitTheme, withLook } from "../scene3d/themes.js";
 import { cloudTexture, grassTexture } from "../scene3d/textures.js";
-import { addClouds, addHaze, bakeFloodlights, balanceDaylight, paintGround, shadeWalls } from "../scene3d/ambience.js";
+import { addClouds, addHaze, bakeFloodlights, balanceDaylight, paintGround, rainClouds, shadeWalls } from "../scene3d/ambience.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
 import { hasOwnTexture, loadRealCars, mergeByMaterial, modelKey, paintedCars, realCar, trackPaint } from "../scene3d/realcars.js";
+import { createRain } from "../scene3d/wetroad.js";
+import { raceWeather, weatherWords } from "../analysis/weather.js";
 import { createEffects } from "../scene3d/effects.js";
 import { findWheels, spin, wheelDiscs } from "../scene3d/wheelblur.js";
 import { LEVELS, createGovernor, pickLevel } from "../scene3d/quality.js";
@@ -59,6 +61,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const mobile = window.matchMedia("(max-width: 640px)").matches;
 
   const look = resume.look || "usual";
+  let sky = resume.sky || "real"; // real, dry or wet
   const theme = withLook(circuitTheme(race), look); // Monaco has none: its scene stays as it is
 
   target.innerHTML = `
@@ -71,6 +74,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
         <label>Follow <select id="follow"></select></label>
         <label class="muted"><input type="checkbox" id="exaggerate" ${resume.exaggerate ? "checked" : ""}> Exaggerate hills</label>
         ${theme ? `<label>Look <select id="look">${LOOKS.map(([k, l]) => `<option value="${k}" ${k === look ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
+        ${theme ? `<label>Weather <select id="weather">${[["real", "As it was"], ["dry", "Dry"], ["wet", "Heavy rain"]].map(([k, l]) => `<option value="${k}" ${k === sky ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
         <label>Quality <select id="quality">${[["auto", "Auto"], ...Object.entries(LEVELS).map(([k, v]) => [k, v.label])].map(([k, l]) => `<option value="${k}" ${k === (saved().quality || "auto") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="muted"><input type="checkbox" id="fps-on" ${saved().fps ? "checked" : ""}> Frame rate</label>
         <button class="btn" id="record" ${canRecord(document.createElement("canvas")) ? "" : "disabled"}>● Record</button>
@@ -78,6 +82,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       <div class="stage3d" id="stage">
         <canvas id="gl"></canvas>
         <div class="hud-top" id="hud-top"></div>
+        <div class="wet3d" id="wet" hidden></div>
         <div class="tower3d" id="tower"></div>
         <div class="dash" id="dash"></div>
         <div class="fps3d" id="fps" hidden></div>
@@ -155,7 +160,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
 
   // The circuit's own place and light
   let closed = false;
-  let look3d = null; let updateHaze = null; let updateClouds = null;
+  let look3d = null; let updateHaze = null; let updateClouds = null; let rain = null; let cloudOver = null;
   if (theme) {
     const clouds = theme.skyPreset.night ? null : addClouds(scene, cloudTexture(), { center, radius, groundY, count: level === LEVELS.light ? 10 : 26 });
     look3d = applyTheme(theme, {
@@ -168,6 +173,8 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     if (!look3d.night) balanceDaylight({ scene, renderer, sun, sky: theme.sky });
     else bakeFloodlights({ scene, sun, trackGroup, terrain, woods: look3d.palms || trees, lamps: look3d.lamps, distTo: look3d.distTo });
     scene.add(shadeWalls(points, 20.5));
+    rain = createRain(renderer, scene, camera, { level, trackGroup, dark: look3d.night });
+    cloudOver = rainClouds({ scene, renderer, sun, clouds: clouds?.sprites, night: look3d.night });
   }
   const treesNear = splitTrees(look3d?.palms || trees, { simple: !monaco });
   joinScenery(trackGroup);
@@ -287,6 +294,11 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     speed = 1;
   };
 
+  const placeAt = (car, time) => {
+    if (mode === "race") return raceSample(car, time);
+    const lap = quali.laps[car.code]; const k = Math.max(0, Math.min(time, lap.lap_time));
+    return [interp(lap.t, lap.x, k) / 10, -interp(lap.t, lap.y, k) / 10];
+  };
   const raceSample = (car, time) => {
     const p = positionAt(replay.cars[car.code], replay.step, time);
     return p && [p[0] / 10, -p[1] / 10];
@@ -297,6 +309,18 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const lapsDone = (code, time) => passed(crossings[code], time);
   // The result knows the distance. The timing feed adds the lap back to the pits at some races.
   const totalLaps = Math.max(0, ...(race.results.race || []).map((r) => r.laps || 0)) || race.strategy?.laps || (replay ? Math.max(...Object.values(replay.lap_ends).map((l) => l.length)) : 0);
+
+  const weather = replay && theme ? raceWeather(race, totalLaps) : null;
+  const weatherNow = () => {
+    if (sky === "wet") return { wet: 0.8, rain: 1 };
+    if (sky === "dry" || mode !== "race" || !weather) return { wet: 0, rain: 0 }; // the feed says nothing about rain in qualifying
+    return weather(Math.max(0, ...cars.map((c) => lapsDone(c.code, t))), t / 60); // both clocks start with the session
+  };
+  const roadSlope = (idx) => {
+    const n = points.length; const a = points[(idx - 1 + n) % n]; const b = points[(idx + 1) % n];
+    const along = b.clone().sub(a).normalize();
+    return new THREE.Vector3(0, 1, 0).addScaledVector(along, -along.y).normalize();
+  };
 
   const updateCars = (dt = 0) => {
     for (const car of cars) {
@@ -503,7 +527,11 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const tower = target.querySelector("#tower");
   const dash = target.querySelector("#dash");
   let lastHud = 0;
+  const wetChip = target.querySelector("#wet");
   const drawHud = () => {
+    const words = weatherWords(weatherNow());
+    wetChip.hidden = !words;
+    wetChip.innerHTML = words && (sky === "wet" ? "Rain added by you" : `${words} <abbr title="Rain comes from the circuit's sensor. How wet the track was is not published, so it is estimated from the tyres the cars were on.">est.</abbr>`);
     const rows = order();
     const leader = rows[0];
     if (mode === "race") {
@@ -640,6 +668,15 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   }
   renderer.info.autoReset = false; // a frame is drawn in several steps
   const draw = (dt) => {
+    if (rain) {
+      const now = weatherNow();
+      const onTrack = cars.filter((c) => c.group.visible).map((c, i) => ({ x: c.group.position.x, y: c.group.position.y, z: c.group.position.z, kmh: c.speed, seed: i, at: (time) => placeAt(c, time) }));
+      rain.update(now, { t, dt, speed, playing, cars: onTrack });
+      cloudOver(Math.min(1, now.wet * 1.8)); updateHaze(camera, now.rain * 0.7 + now.wet * 0.3);
+      const car = cars.find((c) => c.code === followCode && c.group.visible);
+      if (cameraMode !== "overview" && cameraMode !== "free" && car) rain.reflect(car.group.position.clone().setY(car.group.position.y - 0.02), roadSlope(car.trackIndex), [trees, look3d.palms]);
+      else rain.reflect(null);
+    }
     renderer.info.reset();
     if (effects) effects.render({ dt, speed, moving: playing && cameraMode !== "free" && cameraMode !== "overview", car: cars.find((c) => c.code === followCode)?.group.position });
     else renderer.render(scene, camera);
@@ -650,20 +687,21 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
 
   // Hold a steady frame rate: lose a little when the computer or phone can't keep up, and take sharpness back when it can.
   const sharpest = renderer.getPixelRatio();
-  const governor = createGovernor({ sharpest, softest: Math.min(sharpest, level.softest), dropEffect: () => Boolean(effects?.drop()), setSharpness: (r) => { renderer.setPixelRatio(r); resize(); } });
+  const governor = createGovernor({ sharpest, softest: Math.min(sharpest, level.softest), dropEffect: () => Boolean(rain?.drop() || effects?.drop()), setSharpness: (r) => { renderer.setPixelRatio(r); resize(); } });
   const keepSmooth = (ms) => { if (!stopRecording) governor.sample(ms); }; // a recording must keep its size
   const fpsBox = target.querySelector("#fps");
   fpsBox.hidden = !saved().fps;
   target.querySelector("#fps-on").addEventListener("change", (e) => { save({ fps: e.target.checked }); fpsBox.hidden = !e.target.checked; });
   // Quality, look and hills change everything that is built, so the scene is made again and carries on from here.
   const rebuild = (patch = {}) => {
-    const state = { mode, t, followCode, cameraMode, speed, playing, look, exaggerate: Boolean(resume.exaggerate), ...patch };
+    const state = { mode, t, followCode, cameraMode, speed, playing, look, sky, exaggerate: Boolean(resume.exaggerate), ...patch };
     target.style.minHeight = `${target.offsetHeight}px`; // so the page doesn't jump
     runCleanup();
     render3d({ season, round, race, target, isCurrent, resume: state }).finally(() => { target.style.minHeight = ""; });
   };
   target.querySelector("#quality").addEventListener("change", (e) => { save({ quality: e.target.value }); rebuild(); });
   target.querySelector("#look")?.addEventListener("change", (e) => rebuild({ look: e.target.value }));
+  target.querySelector("#weather")?.addEventListener("change", (e) => { sky = e.target.value; drawHud(); });
   target.querySelector("#exaggerate").addEventListener("change", (e) => rebuild({ exaggerate: e.target.checked }));
 
   const resize = () => {
@@ -677,6 +715,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     stage.style.height = full ? "" : `${height}px`;
     renderer.setSize(width, height, false);
     effects?.resize();
+    rain?.resize();
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   };
@@ -715,7 +754,6 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     updateCamera(dt);
     fly(dt);
     if (scene.userData.sky) scene.userData.sky.position.copy(camera.position);
-    updateHaze?.(camera);
     updateClouds?.(camera);
     look3d?.tick(dt);
     // Cars far from the camera are drawn larger so they stay visible on the whole-track views.
@@ -752,6 +790,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     release(scene);
     release(labels);
     effects?.dispose();
+    rain?.dispose();
     farCars.forEach(release);
     renderer.dispose();
     renderer.forceContextLoss();

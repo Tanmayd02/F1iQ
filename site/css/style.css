@@ -206,6 +206,8 @@ tr:hover td { background: rgba(255, 255, 255, 0.02); }
 .stage3d canvas { display: block; width: 100%; height: 100%; }
 .hud-top { position: absolute; left: 12px; top: 12px; background: rgba(17, 17, 16, .82); border-left: 4px solid var(--accent); padding: 6px 12px; display: flex; flex-direction: column; font-size: 13px; line-height: 1.25; }
 .hud-top span { color: var(--muted); font-weight: 600; font-size: 12px; }
+.wet3d { position: absolute; right: 12px; top: 66px; background: rgba(17, 17, 16, .82); padding: 5px 10px; font-size: 12px; font-weight: 600; }
+.wet3d abbr { color: var(--muted); font-weight: 400; cursor: help; }
 .tower3d { position: absolute; left: 12px; top: 66px; width: 150px; background: rgba(17, 17, 16, .82); font-size: 12px; max-height: calc(100% - 80px); overflow: hidden; }
 .tower3d .row { display: grid; grid-template-columns: 20px 4px 36px 1fr; gap: 6px; align-items: center; padding: 2px 8px; cursor: pointer; }
 .tower3d .row i { height: 12px; }
