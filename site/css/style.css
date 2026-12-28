@@ -523,6 +523,7 @@ th.sorted { color: var(--text); }
 .footer { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 
 /* 3D stage tools and full screen */
+.fps3d { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: rgba(17, 17, 16, .82); padding: 4px 10px; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .stage-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 5; }
 .stage-tools .tool { width: 38px; height: 38px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: rgba(10,10,16,.75); color: #fff; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .ghost-tools { top: auto; bottom: 120px; }

@@ -2,7 +2,7 @@
 // colours, race replay or qualifying laps, and an onboard dashboard.
 import * as THREE from "../../vendor/three.min.js";
 import { load, esc, lapTime } from "../data.js";
-import { cleanup, onResize } from "../lifecycle.js";
+import { cleanup, onResize, runCleanup } from "../lifecycle.js";
 import { livery } from "../liveries.js";
 import { canRecord, startRecording } from "../video.js";
 import { buildCar } from "../scene3d/car.js";
@@ -10,12 +10,18 @@ import { carFactory } from "../carmodels.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
-import { loadRealCars, realCar } from "../scene3d/realcars.js";
+import { loadRealCars, mergeByMaterial, modelKey, realCar } from "../scene3d/realcars.js";
+import { LEVELS, createGovernor, pickLevel } from "../scene3d/quality.js";
+import { joinScenery, joinWheels, release, splitTrees } from "../scene3d/tidy.js";
 import { pitPath } from "../analysis/pitpath.js";
 import { buildPitLane } from "../scene3d/pitlane.js";
 import { lineCrossings, passed, positionAt, raceFinish } from "../analysis/motion.js";
 
 export { buildCar };
+
+// What was picked under Quality, kept on this device.
+const saved = () => { try { return JSON.parse(localStorage.getItem("f1iq-3d")) || {}; } catch { return {}; } };
+const save = (patch) => { try { localStorage.setItem("f1iq-3d", JSON.stringify({ ...saved(), ...patch })); } catch { /* private window */ } };
 
 const SPEEDS = [0.5, 1, 2, 5, 10, 20];
 const CAMERAS = [
@@ -55,6 +61,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         <label>Camera <select id="camera">${CAMERAS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
         <label>Follow <select id="follow"></select></label>
         <label class="muted"><input type="checkbox" id="exaggerate"> Exaggerate hills</label>
+        <label>Quality <select id="quality">${[["auto", "Auto"], ...Object.entries(LEVELS).map(([k, v]) => [k, v.label])].map(([k, l]) => `<option value="${k}" ${k === (saved().quality || "auto") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label class="muted"><input type="checkbox" id="fps-on" ${saved().fps ? "checked" : ""}> Frame rate</label>
         <button class="btn" id="record" ${canRecord(document.createElement("canvas")) ? "" : "disabled"}>● Record</button>
       </div>
       <div class="stage3d" id="stage">
@@ -62,6 +70,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         <div class="hud-top" id="hud-top"></div>
         <div class="tower3d" id="tower"></div>
         <div class="dash" id="dash"></div>
+        <div class="fps3d" id="fps" hidden></div>
         <div class="stage-tools">
           <button class="tool" id="t-play" title="Play or pause">▶</button>
           <button class="tool" id="t-cam" title="Next camera">🎥</button>
@@ -75,10 +84,18 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const canvas = target.querySelector("#gl");
   const stage = target.querySelector("#stage");
   const renderer = createRenderer(canvas, mobile);
+  const gl = renderer.getContext(); const gpuInfo = gl.getExtension("WEBGL_debug_renderer_info");
+  const level = LEVELS[pickLevel({ mobile, saveData: navigator.connection?.saveData, gpu: gpuInfo ? String(gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL)) : "", choice: saved().quality })];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, level.sharpness));
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 12000);
   const { sun, sunDirection } = skyAndLight(scene, renderer, { mobile });
+  sun.shadow.mapSize.setScalar(level.shadow);
+  if (level === LEVELS.light) { // fewer shadow pixels over less ground, so they stay as sharp
+    Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35 });
+    sun.shadow.camera.updateProjectionMatrix();
+  }
 
   let exaggerate = 1;
   let points; let trackGroup; let locate; let cumulative;
@@ -87,7 +104,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     for (let i = 0; i < size; i += 32) { ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(0, i, size, 16); }
   });
   grassMap.repeat.set(1, 1);
-  let terrain; let trees;
+  let terrain; let trees; let treesNear;
   /** Height of the road beside a point, blended between track points so cars don't step up and down. */
   const roadAt = (idx, x, z) => {
     const n = points.length;
@@ -102,9 +119,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const monaco = /monaco/i.test(race.name);
   let pitLane = null;
   const buildScene = () => {
-    if (trackGroup) scene.remove(trackGroup);
-    if (terrain) scene.remove(terrain);
-    if (trees) scene.remove(trees);
+    for (const old of [trackGroup, terrain?.mesh, trees]) if (old) { scene.remove(old); release(old); }
     points = trackPoints(track, exaggerate);
     trackGroup = buildTrack(points, track.corners);
     scene.add(trackGroup);
@@ -113,11 +128,13 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     for (let i = 1; i < points.length; i += 1) cumulative.push(cumulative[i - 1] + points[i].distanceTo(points[i - 1]));
     terrain = buildTerrain(points, grassMap);
     scene.add(terrain.mesh);
-    trees = buildTrees(points, terrain.heightAt, mobile ? 350 : 1100);
+    trees = buildTrees(points, terrain.heightAt, level.trees);
+    treesNear = splitTrees(trees, { simple: !monaco });
     scene.add(trees);
     const lane = replay && !monaco ? (pitLane ||= pitPath(replay, race.sessions.race?.pits, points)) : null;
     if (lane) trackGroup.add(buildPitLane(lane, (x, z) => roadAt(locate(x, z), x, z)));
     decorate(trackGroup, points, track.corners, { mobile, heightAt: terrain.heightAt });
+    joinScenery(trackGroup);
   };
   buildScene();
 
@@ -144,44 +161,67 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   let followCode = null;
   let cameraMode = "chase";
 
-  const clearCars = () => { cars.forEach((c) => scene.remove(c.group)); cars = []; };
+  const clearCars = () => { cars.forEach((c) => { scene.remove(c.group); release(c.group); }); cars = []; };
+  const farCars = new Map(); // one light car per team, for cars too far away to see the detail
 
   const makeCar = (code) => {
     const group = new THREE.Group();
     // A car model you loaded yourself replaces every car when you chose "Every car".
     const simple = customCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { number: race.drivers[code]?.number }, false);
+    let far = null;
+    if (!simple.userData.custom) {
+      joinWheels(simple);
+      const team = teamOf(code) || code;
+      if (!farCars.has(team)) farCars.set(team, mergeByMaterial(buildCar(livery(teamOf(code), driverColor(code)), "#e8e8e8", { lod: "low" }), { cache: false }));
+      far = farCars.get(team).clone(true);
+      far.visible = false;
+    }
     const model = new THREE.Group();
     model.userData.wheels = simple.userData.wheels;
     model.add(simple, contactShadow());
+    if (far) model.add(far);
     group.add(model);
     const label = labelSprite(code, driverColor(code));
     label.position.y = 3.2;
     group.add(label);
     scene.add(group);
     model.traverse((m) => { m.userData.code = code; });
-    return { code, group, model, simple, detailed: null, label, heading: 0, speed: 0, out: false };
+    return { code, group, model, simple, far, detailed: null, label, heading: 0, speed: 0, out: false };
   };
 
-  // Computers get the detailed car models from the race game once they have downloaded, for cars near the camera
-  // only: from further away they look the same and would cost a lot of drawing. Monaco keeps its own look.
-  let templates = null;
-  const wantsDetail = !mobile && !monaco && !navigator.connection?.saveData;
-  const DETAIL_WITHIN = 90;
+  // Computers get the detailed car models from the race game, for cars near the camera only: from further away they look
+  // the same and would cost a lot of drawing. Each model is downloaded when a car that needs it first comes close.
+  // Monaco keeps its own look.
+  const templates = {}; const asked = new Set();
+  const wantsDetail = level.detailed > 0 && !monaco && !navigator.connection?.saveData;
+  const DETAIL_WITHIN = 90; // metres
+  let closed = false;
+  const fetchModel = async (key) => {
+    asked.add(key);
+    const template = (await loadRealCars(undefined, [key]))?.[key];
+    if (!template || closed) return;
+    await renderer.compileAsync?.(template, camera, scene); // get the graphics card ready before showing it
+    templates[key] = template; wake();
+  };
   const swapDetail = () => {
-    if (!templates) return;
     let made = false;
-    for (const car of cars) {
-      const near = car.group.visible && car.group.position.distanceTo(camera.position) < DETAIL_WITHIN;
-      if (near && !car.detailed && !made && !car.simple.userData.custom) { // one new car a frame, so there is no hitch
+    const byDistance = cars.map((car) => ({ car, d: car.group.position.distanceTo(camera.position) })).sort((a, b) => a.d - b.d);
+    byDistance.forEach(({ car, d }, i) => {
+      const near = d < DETAIL_WITHIN;
+      const detail = wantsDetail && near && car.group.visible && i < level.detailed && !car.simple.userData.custom;
+      const key = modelKey(teamOf(car.code));
+      if (detail && !templates[key] && !asked.has(key)) fetchModel(key).catch(() => {});
+      if (detail && templates[key] && !car.detailed && !made) { // one new car a frame, so there is no hitch
         made = true;
         car.detailed = realCar(templates, teamOf(car.code), livery(teamOf(car.code), driverColor(car.code)));
         car.detailed.traverse((m) => { m.userData.code = car.code; });
         car.model.add(car.detailed);
       }
-      if (!car.detailed) continue;
-      car.detailed.visible = near;
-      car.simple.visible = !near;
-    }
+      const full = Boolean(detail && car.detailed);
+      if (car.detailed) car.detailed.visible = full;
+      if (car.far) car.far.visible = !near;
+      car.simple.visible = !full && (near || !car.far);
+    });
   };
 
   const setupRace = () => {
@@ -533,21 +573,18 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const watcher = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
   watcher?.observe(stage);
 
-  // Hold a steady frame rate: lose a little sharpness when the computer or phone can't keep up, and take it back when it can.
+  // Hold a steady frame rate: lose a little when the computer or phone can't keep up, and take sharpness back when it can.
   const sharpest = renderer.getPixelRatio();
-  const softest = Math.min(sharpest, mobile ? 1.25 : 1);
-  let ratio = sharpest; let slow = 0; let quick = 0; let average = 16;
-  const keepSmooth = (ms) => {
-    if (ms > 200 || stopRecording) return; // a one-off stall, or a recording that must keep its size
-    average += (ms - average) * 0.05;
-    slow = average > 22 ? slow + 1 : 0;
-    quick = average < 17.5 ? quick + 1 : 0;
-    const next = slow > 45 ? Math.max(softest, ratio - 0.25) : quick > 900 ? Math.min(sharpest, ratio + 0.25) : ratio;
-    if (next === ratio) return;
-    ratio = next; slow = 0; quick = 0;
-    renderer.setPixelRatio(ratio);
-    resize();
-  };
+  const governor = createGovernor({ sharpest, softest: Math.min(sharpest, level.softest), setSharpness: (r) => { renderer.setPixelRatio(r); resize(); } });
+  const keepSmooth = (ms) => { if (!stopRecording) governor.sample(ms); }; // a recording must keep its size
+  const fpsBox = target.querySelector("#fps");
+  fpsBox.hidden = !saved().fps;
+  target.querySelector("#fps-on").addEventListener("change", (e) => { save({ fps: e.target.checked }); fpsBox.hidden = !e.target.checked; });
+  target.querySelector("#quality").addEventListener("change", (e) => {
+    save({ quality: e.target.value });
+    runCleanup();
+    render3d({ season, round, race, target, isCurrent });
+  });
 
   const resize = () => {
     wake();
@@ -569,14 +606,6 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   setMode(mode);
   resize();
-  if (wantsDetail) {
-    loadRealCars().then(async (found) => {
-      if (!found || !isCurrent()) return;
-      // Get the graphics card ready before showing them.
-      for (const template of Object.values(found)) await renderer.compileAsync?.(template, camera, scene);
-      templates = found; wake();
-    }).catch(() => {});
-  }
   let frame;
   let previous = performance.now();
   let drawnLast = false;
@@ -606,7 +635,11 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       car.label.scale.set(0.075 * k, 0.028 * k, 1);
     }
     swapDetail();
-    if (now - lastHud > 200) { drawHud(); lastHud = now; }
+    treesNear(sun.target.position.x, sun.target.position.z);
+    if (now - lastHud > 200) {
+      drawHud(); lastHud = now;
+      if (!fpsBox.hidden) fpsBox.textContent = `${Math.round(governor.fps)} fps · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1e6).toFixed(1)}M triangles · ${governor.ratio}x`;
+    }
     renderer.render(scene, camera);
   };
   frame = requestAnimationFrame(tick);
@@ -614,8 +647,12 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     cancelAnimationFrame(frame);
     watcher?.disconnect();
     if (stopRecording) stopRecording();
+    closed = true;
     controls.dispose();
+    release(scene);
+    farCars.forEach(release);
     renderer.dispose();
+    renderer.forceContextLoss();
   });
   onResize(resize);
 }
