@@ -832,7 +832,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     const dt = Math.min(0.1, (now - previous) / 1000);
     const ms = now - previous;
     previous = now;
-    const drawing = onScreen && (playing || now < awakeUntil);
+    const drawing = onScreen && (playing || flight || now < awakeUntil);
     if (drawing && drawnLast) keepSmooth(ms);
     drawnLast = drawing;
     if (!drawing && !(playing && stopRecording)) return;
