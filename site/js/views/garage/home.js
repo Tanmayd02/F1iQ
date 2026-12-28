@@ -28,7 +28,7 @@ export async function renderHome(app, { calendarOf, isCurrent }) {
     evolution: '<svg viewBox="0 0 120 60"><path d="M6 50h108M12 50V38h14v12M36 50V30h14v20M60 50V22h14v28M84 50V10h14v40"/><path d="M16 26l28-10 24-6 24-8"/></svg>',
   };
   app.innerHTML = `${garageNav("home")}
-    <section class="hero g-hero" id="g-hero" style="--c1:#12307a;--c2:#3a1a78;--stripe:var(--rainbow)"><div class="hero-content g-hero-in">
+    <section class="hero g-hero" id="g-hero"><div class="hero-content g-hero-in">
       <div><div class="eyebrow">F1iQ Garage</div><h1>Every car has a story. Every part has a purpose.</h1>
         <p>Look inside the ${now} and ${carSeasons[1]} cars: their engines, their liveries, and every upgrade their teams declared.</p>
         <div class="controls"><a class="btn primary" href="#/garage/cars">See the cars</a><a class="btn" href="${carHref(star, "blueprint")}">Take one apart</a></div></div>

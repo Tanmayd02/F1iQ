@@ -70,7 +70,7 @@ export async function renderAnalysis(app, { season, isCurrent }) {
 
   const gaps = teammateGaps(data);
   app.innerHTML = `
-    <div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
+    <div class="hero">
       <div class="hero-content"><div class="eyebrow">${season} · ${done.length} of ${data.calendar.length} rounds</div><h1>Season analysis</h1>
       <p class="sub" style="margin:0">Who had the fastest car, who improved, who raced best and who lost out, worked out from every lap of the season.</p></div>
     </div>

@@ -44,8 +44,8 @@ export function studio(box, { label = "3D car", yaw = 0.75, pitch = 0.24, dist =
   const sun = new THREE.DirectionalLight("#ffffff", 1.7); sun.position.set(3, 7, 2.5); sun.castShadow = true; sun.shadow.mapSize.setScalar(PHONE ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -3.6, right: 3.6, top: 3.6, bottom: -3.6, near: 1, far: 16 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012; sun.shadow.radius = 5; scene.add(sun);
   const own = [];
   if (floor) {
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(3.06, 72).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#16234a", roughness: 0.42, metalness: 0.25 })); ground.receiveShadow = true;
-    const ring = new THREE.Mesh(new THREE.RingGeometry(3.03, 3.06, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#3d7bff" })); ring.position.y = 0.003; own.push(ground, ring);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(3.06, 72).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#2a2a27", roughness: 0.42, metalness: 0.25 })); ground.receiveShadow = true;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(3.03, 3.06, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#5a5a55" })); ring.position.y = 0.003; own.push(ground, ring);
   }
   const shade = contactShadow(); own.push(shade); scene.add(...own);
   const car = new THREE.Group(); scene.add(car);

@@ -110,7 +110,7 @@ function niceTicks(min, max, count = 6) {
 
 /**
  * Line chart.
- * series: [{ name, color, dashed, width, xs: [], ys: [], dim }]
+ * series: [{ name, color, dashed, width, opacity, xs: [], ys: [], dim }]
  * options: { height, xLabel, yLabel, invertY, yMin, yMax, xFormat, yFormat, bands: [{x0,x1,color,label}],
  *            xMarkers: [{x,label}], step: true, tooltipTitle: (x) => string, onHover }
  */
@@ -218,6 +218,7 @@ export function lineChart(container, series, options = {}) {
     const path = svgEl("path", { d, class: `series${s.dim ? " dim" : ""}`, stroke: s.color }, group);
     if (s.dashed) path.setAttribute("stroke-dasharray", "5 4");
     if (s.width) path.style.strokeWidth = s.width;
+    if (s.opacity) path.style.strokeOpacity = s.opacity;
     if (s.dots) {
       s.xs.forEach((x, i) => {
         const y = s.ys[i];
