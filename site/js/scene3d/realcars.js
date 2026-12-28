@@ -194,6 +194,19 @@ export async function paintedCars(teams, { sponsors = true, light = false } = {}
   return out;
 }
 
+/** Rubber that stays dull and paint that catches the sky, for the outdoor light of the 3D race view. */
+export function trackPaint(car) {
+  const seen = new Set();
+  car.traverse((m) => {
+    const mat = m.isMesh && m.material;
+    if (!mat || seen.has(mat)) return;
+    seen.add(mat);
+    if (/tread|sidewall|tyre|tire|rubber/i.test(`${mat.name} ${m.name}`)) { mat.roughness = 0.94; mat.metalness = 0; if ("clearcoat" in mat) mat.clearcoat = 0; }
+    else if (mat.clearcoat > 0) { mat.clearcoat = 1; mat.clearcoatRoughness = Math.min(mat.clearcoatRoughness, 0.06); }
+  });
+  return car;
+}
+
 const paintCache = new Map();
 function paintFor(original, colour, glossy) {
   const key = `${original.uuid}|${colour}`;
