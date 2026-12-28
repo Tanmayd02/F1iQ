@@ -22,6 +22,9 @@ import { LEVELS, createGovernor, pickLevel } from "../scene3d/quality.js";
 import { joinScenery, joinWheels, release, splitTrees } from "../scene3d/tidy.js";
 import { pitPath } from "../analysis/pitpath.js";
 import { buildPitLane } from "../scene3d/pitlane.js";
+import { alignLaps, gapTrace, interpolate, rulerLap, usableLaps } from "../analysis/laps.js";
+import { braking, brakingZones, pull, sectorsBetween, slices } from "../analysis/lapzones.js";
+import { PEDAL, brakeSign, lapBand, pedalColour, speedColour, speedCss } from "../scene3d/lapline.js";
 import { lineCrossings, passed, positionAt, raceFinish } from "../analysis/motion.js";
 
 export { buildCar };
@@ -30,6 +33,8 @@ export { buildCar };
 const saved = () => { try { return JSON.parse(localStorage.getItem("f1iq-3d")) || {}; } catch { return {}; } };
 const save = (patch) => { try { localStorage.setItem("f1iq-3d", JSON.stringify({ ...saved(), ...patch })); } catch { /* private window */ } };
 
+const EST = (why) => `<abbr title="${why}">est.</abbr>`;
+const PAINT = [["none", "Nothing"], ["pedals", "Braking and throttle"], ["speed", "Speed"], ["rival", "Against another driver"]];
 const SPEEDS = [0.5, 1, 2, 5, 10, 20];
 const CAMERAS = [
   ["chase", "Chase"],
@@ -61,6 +66,10 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const mobile = window.matchMedia("(max-width: 640px)").matches;
 
   const look = resume.look || "usual";
+  // Qualifying laps drawn on the road. The feed sometimes returns an empty lap, so only the usable ones.
+  const lapsToPaint = quali ? usableLaps(quali.laps) : {};
+  const canPaint = Object.keys(lapsToPaint).length > 0;
+  let paint = resume.paint || "none"; let rival = resume.rival || null;
   let sky = resume.sky || "real"; // real, dry or wet
   const theme = withLook(circuitTheme(race), look); // Monaco has none: its scene stays as it is
 
@@ -72,6 +81,8 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
         <label>Speed <select id="speed"></select></label>
         <label>Camera <select id="camera">${CAMERAS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
         <label>Follow <select id="follow"></select></label>
+        ${canPaint ? `<label>Show on track <select id="paint">${PAINT.map(([k, l]) => `<option value="${k}" ${k === paint ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label id="rival-pick" hidden>Against <select id="rival"></select></label>` : ""}
         <label class="muted"><input type="checkbox" id="exaggerate" ${resume.exaggerate ? "checked" : ""}> Exaggerate hills</label>
         ${theme ? `<label>Look <select id="look">${LOOKS.map(([k, l]) => `<option value="${k}" ${k === look ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
         ${theme ? `<label>Weather <select id="weather">${[["real", "As it was"], ["dry", "Dry"], ["wet", "Heavy rain"]].map(([k, l]) => `<option value="${k}" ${k === sky ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
@@ -84,6 +95,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
         <div class="hud-top" id="hud-top"></div>
         <div class="wet3d" id="wet" hidden></div>
         <div class="tower3d" id="tower"></div>
+        <div class="versus3d" id="versus" hidden></div>
         <div class="dash" id="dash"></div>
         <div class="fps3d" id="fps" hidden></div>
         <div class="stage-tools">
@@ -347,7 +359,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
         tele = {
           speed: interp(lap.d, lap.speed, d), gear: interp(lap.d, lap.gear, d), rpm: interp(lap.d, lap.rpm, d),
           throttle: interp(lap.d, lap.throttle, d), brake: interp(lap.d, lap.brake, d),
-          drs: lap.drs?.length ? interp(lap.d, lap.drs, d) : 0, d, finished: t >= lap.lap_time, lapTime: lap.lap_time, time,
+          drs: lap.drs?.length ? interp(lap.d, lap.drs, d) : 0, hasDrs: Boolean(lap.drs?.length), d, finished: t >= lap.lap_time, lapTime: lap.lap_time, time,
         };
         car.speed = tele.speed;
         car.out = false;
@@ -528,6 +540,77 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const dash = target.querySelector("#dash");
   let lastHud = 0;
   const wetChip = target.querySelector("#wet");
+  // ------------------------------------------------------------ laps painted on the road
+  const versus = target.querySelector("#versus");
+  let painted = null; let signs = []; let paintKey = ""; let aligned = null; let duel = null;
+  const roadHeight = (x, z) => { const i = locate(x, z); return i < 0 ? groundY : roadAt(i, x, z); };
+  const name = (code) => race.drivers[code]?.code || code;
+  const clearPaint = () => {
+    if (painted) { scene.remove(painted); release(painted); painted = null; }
+    signs.forEach((s) => { labels.remove(s); release(s); }); signs = [];
+    duel = null; versus.hidden = true;
+  };
+  /** Two drivers of one team share a colour, so the second one is drawn in white. */
+  const pairColours = (a, b) => [driverColor(a), driverColor(a) === driverColor(b) || teamOf(a) === teamOf(b) ? "#ffffff" : driverColor(b)];
+  const drawTrace = (canvasEl, a, b, colours) => {
+    const w = canvasEl.width; const h = canvasEl.height; const g = canvasEl.getContext("2d"); const length = a.d[a.d.length - 1];
+    g.clearRect(0, 0, w, h);
+    for (const [lap, colour, width] of [[a, colours[0], 6], [b, colours[1], 2.5]]) {
+      g.strokeStyle = colour; g.lineWidth = width; g.beginPath();
+      lap.d.forEach((d, i) => g[i ? "lineTo" : "moveTo"]((d / length) * w, h - 4 - ((lap.speed[i] - 50) / 300) * (h - 8)));
+      g.stroke();
+    }
+  };
+  const refreshPaint = () => {
+    if (!canPaint) return;
+    const lap = lapsToPaint[followCode];
+    if (!rival || rival === followCode || !lapsToPaint[rival]) rival = race.qualifying.map((q) => q.driver_code).find((c) => c !== followCode && lapsToPaint[c]) || null;
+    const key = `${paint}|${followCode}|${paint === "rival" ? rival : ""}|${cameraMode === "overview"}`;
+    const width = cameraMode === "overview" ? 11 : 0.5; // wide enough to see from high above
+    if (key !== paintKey) {
+      paintKey = key; clearPaint();
+      const pick = target.querySelector("#rival-pick"); pick.hidden = paint !== "rival";
+      if (paint === "rival") pick.querySelector("select").innerHTML = Object.keys(lapsToPaint).filter((c) => c !== followCode).map((c) => `<option ${c === rival ? "selected" : ""}>${c}</option>`).join("");
+      if (paint !== "none" && !lap) { versus.hidden = false; versus.innerHTML = `<p>No qualifying telemetry was published for ${esc(name(followCode))}.</p>`; return; }
+      if (paint === "pedals") {
+        painted = lapBand(lap, roadHeight, (i) => pedalColour(lap.throttle[i], lap.brake[i]), width);
+        signs = brakingZones(lap).map((zone) => { const s = brakeSign(zone); const x = lap.x[zone.i0] / 10; const z = -lap.y[zone.i0] / 10; s.position.set(x, roadHeight(x, z) + 6.5, z); labels.add(s); return s; });
+        versus.innerHTML = `<b>${esc(name(followCode))}, qualifying lap</b><div class="key3d"><i style="background:${PEDAL.throttle}"></i>Throttle <i style="background:${PEDAL.brake}"></i>Brakes <i style="background:${PEDAL.coast}"></i>Neither</div>`;
+      } else if (paint === "speed") {
+        painted = lapBand(lap, roadHeight, (i) => speedColour(lap.speed[i]), width);
+        versus.innerHTML = `<b>${esc(name(followCode))}, qualifying lap</b><div class="key3d"><span>60</span><i class="ramp" style="background:${speedCss}"></i><span>340 km/h</span></div>`;
+      } else if (paint === "rival" && rival) {
+        aligned ||= alignLaps(lapsToPaint, race.sessions.qualifying?.laps, rulerLap(lapsToPaint));
+        const [a, b] = [aligned[followCode], aligned[rival]]; const colours = pairColours(followCode, rival);
+        const parts = slices(a, b); const length = a.d[a.d.length - 1];
+        const own = lap.d[lap.d.length - 1];
+        painted = lapBand(lap, roadHeight, (i) => { const s = parts[Math.min(parts.length - 1, Math.floor((lap.d[i] / own) * parts.length))]; return s.first == null ? "#8a8a84" : s.first ? colours[0] : colours[1]; }, width);
+        const sectors = sectorsBetween(race.sessions.qualifying?.laps, followCode, lap.lap, rival, lapsToPaint[rival].lap);
+        const total = lapsToPaint[rival].lap_time - lap.lap_time;
+        const cell = (gap) => (gap == null ? "–" : `<span class="${gap > 0 ? "gain" : gap < 0 ? "loss" : ""}">${gap > 0 ? "−" : "+"}${Math.abs(gap).toFixed(3)}</span>`);
+        versus.innerHTML = `<b><i style="background:${colours[0]}"></i>${esc(name(followCode))} against <i style="background:${colours[1]}"></i>${esc(name(rival))}, qualifying laps</b>
+          <table><tr><th></th>${sectors.map((s) => `<th>${s.name}</th>`).join("")}<th>Lap</th></tr>
+          <tr><td>${esc(name(followCode))}</td>${sectors.map((s) => `<td>${s.a == null ? "–" : s.a.toFixed(3)}</td>`).join("")}<td>${lapTime(lap.lap_time)}</td></tr>
+          <tr><td>Gap</td>${sectors.map((s) => `<td>${cell(s.gap)}</td>`).join("")}<td>${cell(total)}</td></tr></table>
+          <div class="trace3d"><canvas width="560" height="110"></canvas><i id="trace-at" hidden></i></div>
+          <div class="key3d"><span class="wide">Speed round the lap ·</span> <span id="gap-here"></span></div>`;
+        drawTrace(versus.querySelector("canvas"), a, b, colours);
+        duel = { a, b, gap: gapTrace(b, a), length };
+      }
+      if (painted) { scene.add(painted); versus.hidden = false; }
+    }
+    if (duel) {
+      // Where the followed car is on the lap: by its own clock in qualifying, by its place on the road in the race
+      const car = cars.find((c) => c.code === followCode);
+      const d = mode === "quali" ? interpolate(duel.a.t, duel.a.d, Math.max(0, t)) : car?.trackIndex != null ? (cumulative[car.trackIndex] / cumulative[cumulative.length - 1]) * duel.length : null;
+      const mark = versus.querySelector("#trace-at"); mark.hidden = d == null;
+      if (d == null) return;
+      mark.style.left = `${(d / duel.length) * 100}%`;
+      const gap = duel.gap[Math.min(duel.gap.length - 1, Math.round((d / duel.length) * (duel.gap.length - 1)))];
+      versus.querySelector("#gap-here").innerHTML = gap == null ? "" : `${esc(name(gap >= 0 ? followCode : rival))} ahead by ${Math.abs(gap).toFixed(2)} s here ${EST("The gap between sector lines is worked out by matching the two laps corner by corner.")}`;
+    }
+  };
+
   const drawHud = () => {
     const words = weatherWords(weatherNow());
     wetChip.hidden = !words;
@@ -540,9 +623,13 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     } else {
       hudTop.innerHTML = `<b>${esc(race.name.toUpperCase())}</b><span>QUALIFYING · ${lapTime(Math.max(0, t))}</span>`;
     }
-    const maxRows = mobile ? (isFullscreen(stage) ? 6 : 3) : 20;
+    refreshPaint();
+    const rowHeight = tower.firstElementChild?.offsetHeight || 21;
+    const room = Math.floor((stage.clientHeight - 80 - (versus.hidden ? 0 : versus.offsetHeight + 10)) / rowHeight); // as many as fit
+    const maxRows = mobile ? (isFullscreen(stage) ? 6 : 3) : Math.max(5, Math.min(rows.length, room));
     const shown = rows.slice(0, maxRows);
     if (followCode && !shown.some((r) => r.code === followCode)) {
+      if (!mobile) shown.pop();
       const r = rows.find((x) => x.code === followCode);
       if (r) shown.push(r);
     }
@@ -564,14 +651,16 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     const rpm = tele?.rpm ?? 0;
     const lights = 15;
     const lit = tele ? Math.max(0, Math.min(lights, Math.round(((rpm - 9500) / 2800) * lights))) : 0;
+    const g = tele && !tele.finished ? pull(quali.laps[car.code], tele.d) : 0;
     dash.innerHTML = `
       <div class="dash-name"><i style="background:${driverColor(car.code)}"></i>${esc(race.drivers[car.code]?.name || car.code)}</div>
-      ${tele ? `<div class="revs">${Array.from({ length: lights }, (_, i) => `<span class="${i < lit ? (i < 5 ? "g" : i < 10 ? "r" : "b") : ""}"></span>`).join("")}</div>` : ""}
-      <div class="dash-main"><div><div class="big">${speedKmh}</div><div class="unit">KM/H</div></div>
-      ${tele ? `<div><div class="big">${Math.round(tele.gear) || "N"}</div><div class="unit">GEAR</div></div>` : `<div><div class="big">P${place}</div><div class="unit">POSITION</div></div>`}
-      ${tele ? `<div class="pedals"><div class="bar"><span class="thr" style="height:${Math.round(tele.throttle)}%"></span></div><div class="bar"><span class="brk" style="height:${tele.brake > 0 ? 100 : 0}%"></span></div></div>
-      <div class="drs ${tele.drs >= 10 ? "on" : ""}">DRS</div>` : ""}</div>
-      ${tele ? `<div class="unit">${Math.round(rpm)} RPM</div>` : '<div class="unit">Gear, revs and pedals are only published for qualifying laps</div>'}`;
+      ${tele ? `<div class="revs" title="${Math.round(rpm)} rpm">${Array.from({ length: lights }, (_, i) => `<span class="${i < lit ? (i < 5 ? "g" : i < 10 ? "r" : "b") : ""}"></span>`).join("")}</div>` : ""}
+      <div class="dash-main"><div><div class="big">${speedKmh}</div><div class="unit">KM/H${tele ? "" : ` ${EST("Worked out from the car's recorded positions.")}`}</div></div>
+      ${tele ? `<div><div class="big gear">${Math.round(tele.gear) || "N"}</div><div class="unit">GEAR</div></div>` : `<div><div class="big">P${place}</div><div class="unit">POSITION</div></div>`}</div>
+      ${tele ? `<div class="pedal-rows"><span>THR</span><div><i class="thr" style="width:${Math.round(Math.max(0, Math.min(100, tele.throttle)))}%"></i></div><em>${Math.round(Math.max(0, Math.min(100, tele.throttle)))}%</em>
+        <span>BRK</span><div><i class="brk" style="width:${braking(tele.brake) ? 100 : 0}%"></i></div><em>${braking(tele.brake) ? "on" : "off"}</em>
+        <span>G</span><div class="g-force"><i class="${g < 0 ? "brk" : "thr"}" style="${g < 0 ? "right" : "left"}:50%;width:${Math.min(50, Math.abs(g) * 9)}%"></i></div><em>${Math.abs(g).toFixed(1)} ${EST("Forwards or backwards pull, worked out from how the speed changes.")}</em></div>
+      <div class="dash-foot"><span>${Math.round(rpm)} RPM</span>${tele.hasDrs ? `<span class="drs ${tele.drs >= 10 ? "on" : ""}">DRS ${tele.drs >= 10 ? "open" : "closed"}</span>` : "<span>DRS not published</span>"}</div>` : '<div class="unit">Gear, revs and pedals are only published for qualifying laps</div>'}`;
   };
 
   // ------------------------------------------------------------ controls
@@ -694,13 +783,15 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   target.querySelector("#fps-on").addEventListener("change", (e) => { save({ fps: e.target.checked }); fpsBox.hidden = !e.target.checked; });
   // Quality, look and hills change everything that is built, so the scene is made again and carries on from here.
   const rebuild = (patch = {}) => {
-    const state = { mode, t, followCode, cameraMode, speed, playing, look, sky, exaggerate: Boolean(resume.exaggerate), ...patch };
+    const state = { mode, t, followCode, cameraMode, speed, playing, look, sky, paint, rival, exaggerate: Boolean(resume.exaggerate), ...patch };
     target.style.minHeight = `${target.offsetHeight}px`; // so the page doesn't jump
     runCleanup();
     render3d({ season, round, race, target, isCurrent, resume: state }).finally(() => { target.style.minHeight = ""; });
   };
   target.querySelector("#quality").addEventListener("change", (e) => { save({ quality: e.target.value }); rebuild(); });
   target.querySelector("#look")?.addEventListener("change", (e) => rebuild({ look: e.target.value }));
+  target.querySelector("#paint")?.addEventListener("change", (e) => { paint = e.target.value; drawHud(); });
+  target.querySelector("#rival")?.addEventListener("change", (e) => { rival = e.target.value; drawHud(); });
   target.querySelector("#weather")?.addEventListener("change", (e) => { sky = e.target.value; drawHud(); });
   target.querySelector("#exaggerate").addEventListener("change", (e) => rebuild({ exaggerate: e.target.checked }));
 
@@ -772,6 +863,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((55 * Math.PI) / 360);
       car.label.scale.set(0.075 * k, 0.028 * k, 1);
     }
+    for (const sign of signs) { const d = sign.position.distanceTo(camera.position); sign.visible = d > 12 && d < 260 && cameraMode !== "overview"; }
     swapDetail();
     treesNear(sun.target.position.x, sun.target.position.z);
     if (now - lastHud > 200) {
