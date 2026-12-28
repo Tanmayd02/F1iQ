@@ -468,7 +468,10 @@ function pineShape() {
 }
 function broadShape() {
   const blobs = [[0, 0.6, 0, 3.4], [2.2, -0.2, 0.6, 2.6], [-2.0, 0, -0.8, 2.7], [0.4, -0.4, 2.1, 2.5], [-0.6, -0.1, -2.2, 2.4], [0.3, 2.3, -0.2, 2.3]];
-  return shadeCrown(THREE.mergeGeometries(blobs.map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, 2).translate(x, y, z))), 11);
+  const at = (detail) => shadeCrown(THREE.mergeGeometries(blobs.map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, detail).translate(x, y, z))), 11);
+  const full = at(2);
+  full.userData.simple = at(1); // a quarter of the triangles, for trees far away (see tidy.js)
+  return full;
 }
 
 export function buildTrees(points, heightAt, count, { classic = false } = {}) {

@@ -56,19 +56,24 @@ function normalise(root) {
   return holder;
 }
 
-let loading = null;
-/** Loads the models once (all of them, or only the keys given). Resolves to { ferrari, haas, ... } templates, or null. */
+const loading = new Map();
+/** Which model a team drives: its own, or the shared body. */
+export const modelKey = (team) => modelFor(team) || FALLBACK;
+/** Loads the models (all of them, or only the keys given), each one once. Resolves to { ferrari, haas, ... } templates, or null. */
 export function loadRealCars(base = "assets/cars/", only = null) {
-  if (loading) return loading;
-  const loader = new THREE.GLTFLoader();
-  const one = (file) => new Promise((resolve, reject) => loader.load(`${base}${file}.glb`, (g) => resolve(normalise(g.scene)), undefined, reject));
+  const one = (k, file) => {
+    if (!loading.has(k)) {
+      loading.set(k, new Promise((resolve, reject) => new THREE.GLTFLoader().load(`${base}${file}.glb`, (g) => resolve(normalise(g.scene)), undefined, reject))
+        .catch((e) => { console.warn(file, e); loading.delete(k); return null; }));
+    }
+    return loading.get(k);
+  };
   const list = Object.entries(MODELS).filter(([k]) => !only || only.includes(k));
-  loading = Promise.all(list.map(async ([k, m]) => [k, await one(m.file).catch((e) => { console.warn(m.file, e); return null; })]))
+  return Promise.all(list.map(async ([k, m]) => [k, await one(k, m.file)]))
     .then((got) => {
       const out = Object.fromEntries(got.filter(([, t]) => t));
       return Object.keys(out).length ? out : null;
     });
-  return loading;
 }
 
 // ------------------------------------------------------------ painted liveries
@@ -83,10 +88,11 @@ export const hasOwnTexture = (team) => TEXTURED.includes(modelFor(team));
 
 /**
  * Joins every mesh under root that shares a material into one mesh, in root's frame.
+ * cache: keep the joined shape for the next car on the same body. colors: keep vertex colours.
  * The painted cars come in 120-150 small pieces; twenty of them meant thousands of draw calls a frame.
  */
 const mergedShapes = new Map();
-export function mergeByMaterial(root) {
+export function mergeByMaterial(root, { cache = true, colors = false } = {}) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const byMat = new Map();
@@ -99,15 +105,15 @@ export function mergeByMaterial(root) {
   for (const [mat, list] of byMat) {
     if (list.length < 2) continue;
     // Teams on the same body share its pieces, so the joined shape is built once per body
-    const key = list.map((m) => m.geometry.uuid).join(",");
-    if (mergedShapes.has(key)) {
+    const key = cache && list.map((m) => m.geometry.uuid).join(",");
+    if (cache && mergedShapes.has(key)) {
       const one = new THREE.Mesh(mergedShapes.get(key), mat);
       one.castShadow = list.some((m) => m.castShadow); one.receiveShadow = true; one.renderOrder = list[0].renderOrder;
       for (const m of list) m.parent.remove(m);
       merged.push(one);
       continue;
     }
-    const names = Object.keys(list[0].geometry.attributes).filter((n) => ["position", "normal", "uv"].includes(n) && list.every((m) => m.geometry.attributes[n]?.itemSize === list[0].geometry.attributes[n].itemSize));
+    const names = Object.keys(list[0].geometry.attributes).filter((n) => ["position", "normal", "uv", ...(colors ? ["color"] : [])].includes(n) && list.every((m) => m.geometry.attributes[n]?.itemSize === list[0].geometry.attributes[n].itemSize));
     if (!names.includes("position")) continue;
     let verts = 0, idx = 0;
     for (const m of list) { const g = m.geometry; verts += g.attributes.position.count; idx += g.index ? g.index.count : g.attributes.position.count; }
@@ -119,7 +125,7 @@ export function mergeByMaterial(root) {
       const g = m.geometry, mat4 = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
       nm.getNormalMatrix(mat4);
       const e = mat4.elements, n = nm.elements;
-      const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+      const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv, tint = out.color && g.attributes.color;
       const P = out.position, N = out.normal, U = out.uv;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), o = (vo + i) * 3;
@@ -132,6 +138,7 @@ export function mergeByMaterial(root) {
           const l = Math.hypot(nx, ny, nz) || 1;
           N[o] = nx / l; N[o + 1] = ny / l; N[o + 2] = nz / l;
         }
+        if (tint) { out.color[o] = tint.getX(i); out.color[o + 1] = tint.getY(i); out.color[o + 2] = tint.getZ(i); }
         if (U) { U[(vo + i) * 2] = uv.getX(i); U[(vo + i) * 2 + 1] = uv.getY(i); }
       }
       if (g.index) for (let i = 0; i < g.index.count; i++) index[io++] = g.index.getX(i) + vo;
@@ -142,7 +149,7 @@ export function mergeByMaterial(root) {
     for (const n of names) geo.setAttribute(n, new THREE.BufferAttribute(out[n], list[0].geometry.attributes[n].itemSize));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
     geo.computeBoundingSphere();
-    mergedShapes.set(key, geo);
+    if (cache) mergedShapes.set(key, geo);
     const one = new THREE.Mesh(geo, mat);
     one.castShadow = list.some((m) => m.castShadow); one.receiveShadow = true; one.renderOrder = list[0].renderOrder;
     for (const m of list) m.parent.remove(m);
