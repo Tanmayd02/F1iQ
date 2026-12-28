@@ -145,8 +145,8 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     // Background
     const gradient = ctx.createLinearGradient(0, 0, width, height);
-    gradient.addColorStop(0, "#111b38");
-    gradient.addColorStop(1, "#0a1022");
+    gradient.addColorStop(0, "#1f1f1d");
+    gradient.addColorStop(1, "#151514");
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
 
@@ -204,13 +204,13 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
       const [px, py] = project(car.x, car.y);
       ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2);
       ctx.fillStyle = colors[car.code]; ctx.fill();
-      ctx.lineWidth = 2.5; ctx.strokeStyle = "#0b0b10"; ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = "#10100f"; ctx.stroke();
       ctx.font = "700 12px 'Titillium Web', system-ui";
       ctx.fillStyle = "#fff"; ctx.fillText(car.code, px + 13, py + 4 + drop);
     }
 
     // Title + clock
-    ctx.fillStyle = "#3d7bff"; ctx.fillRect(16, 16, 5, 38);
+    ctx.fillStyle = "#e10600"; ctx.fillRect(16, 16, 5, 38);
     ctx.fillStyle = "#fff"; ctx.font = "700 17px 'Titillium Web', system-ui";
     ctx.fillText(`${race.name.toUpperCase()} ${season}`, 28, 32);
     ctx.font = "600 13px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.65)";
@@ -224,7 +224,7 @@ export async function renderCompare(app, { season, round, drivers: wanted, index
       const rowH = 34;
       ctx.fillStyle = "rgba(10,10,16,.82)";
       ctx.fillRect(x0, 16, tw, 30 + rows.length * rowH);
-      ctx.fillStyle = "#3d7bff"; ctx.fillRect(x0, 16, tw, 4);
+      ctx.fillStyle = "#e10600"; ctx.fillRect(x0, 16, tw, 4);
       ctx.fillStyle = "#fff"; ctx.font = "700 12px 'Titillium Web', system-ui";
       ctx.fillText("GAP AT THIS POINT", x0 + 12, 38);
       rows.forEach((car, i) => {

@@ -283,8 +283,8 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     const { width, height } = view;
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     const background = ctx.createLinearGradient(0, 0, width, height);
-    background.addColorStop(0, "#111b38");
-    background.addColorStop(1, "#0a1022");
+    background.addColorStop(0, "#1f1f1d");
+    background.addColorStop(1, "#151514");
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, width, height);
     ctx.lineJoin = "round";
@@ -298,7 +298,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
     ctx.strokeStyle = "#26345c";
     ctx.lineWidth = 12;
     ctx.stroke();
-    ctx.strokeStyle = "#4a5d92";
+    ctx.strokeStyle = "#5a5a55";
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -384,7 +384,7 @@ export async function renderReplay({ season, round, race, target, isCurrent, lap
   }
 
   function drawOverlay(ctx, width, rows, lapText, status) {
-    ctx.fillStyle = "#3d7bff"; ctx.fillRect(14, 12, 5, 30);
+    ctx.fillStyle = "#e10600"; ctx.fillRect(14, 12, 5, 30);
     ctx.fillStyle = "#fff"; ctx.font = "700 15px 'Titillium Web', system-ui";
     ctx.fillText(`${race.name.toUpperCase()} ${season}`, 26, 25);
     ctx.font = "600 12px 'Titillium Web', system-ui"; ctx.fillStyle = "rgba(255,255,255,.65)";

@@ -18,7 +18,7 @@ export function renderRegs(app, { season, view, topic }) {
 function hero(title, sub, active, topic = "") {
   const tail = topic ? `/${topic}` : "";
   const tabs = [...regSeasons.map((s) => [String(s), `#/rules/${s}${tail}`, String(s)]), ["changes", "#/rules/changes", "What changed"]];
-  return `${garageNav("rules")}<div class="hero" style="--c1:#3d7bff;--c2:#2a1660;--stripe:var(--rainbow)">
+  return `${garageNav("rules")}<div class="hero">
       <div class="hero-content hero-row"><div><div class="eyebrow">Formula 1 · regulations</div><h1>${title}</h1>
       <p class="sub" style="margin:0">${sub}</p></div>
       <div class="controls"><div class="toggle">${tabs.map(([key, href, label]) => `<a href="${href}" class="${key === active ? "active" : ""}">${label}</a>`).join("")}</div></div></div>
