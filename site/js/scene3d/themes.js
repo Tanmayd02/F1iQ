@@ -66,6 +66,25 @@ export function circuitTheme(race) {
   return { ...t, skyPreset: SKIES[t.sky] || SKIES.clear, palette: GROUND[t.ground] || GROUND.green };
 }
 
+/** Times of day and weather anyone can pick instead of the circuit's usual look. */
+export const LOOKS = [["usual", "Circuit's usual"], ["day", "Day"], ["sunset", "Sunset"], ["overcast", "Overcast"], ["night", "Night"]];
+const DAY_HORIZON = ["#4f6e4a", "#6d8196"];
+
+/** The same place at another time of day: only the sky, light and distant colours change. */
+export function withLook(theme, look) {
+  if (!theme || !look || look === "usual") return theme;
+  const sandy = theme.ground === "desert"; const palms = theme.trees === "palm";
+  const dark = theme.sky === "night" || theme.sky === "golden"; // its own horizon colours are for low light
+  const horizon = !dark && theme.horizon ? theme.horizon : sandy ? ["#a98d63", "#a59a90"] : DAY_HORIZON;
+  const to = {
+    day: { sky: sandy ? "desertDay" : palms ? "tropical" : "clear", env: sandy || theme.ground === "mediterranean" || theme.ground === "dry" ? "quarry_01_1k" : "spruit_sunrise_1k", horizon },
+    sunset: { sky: "golden", env: "venice_sunset_1k", horizon: ["#6b5a45", "#8d7b74"] },
+    overcast: { sky: "overcast", env: "pedestrian_overpass_1k", horizon: ["#4c5a4c", "#76818c"] },
+    night: { sky: "night", env: "moonless_golf_1k", horizon: ["#1c1f28", "#14161d"], flood: true },
+  }[look];
+  return to ? { ...theme, ...to, skyPreset: SKIES[to.sky] } : theme;
+}
+
 // ------------------------------------------------------------------ helpers
 
 function canvas(w, h, paint) {
@@ -106,8 +125,26 @@ function spotAt(center, radius, angle, factor, distTo, clear = 120) {
   return new THREE.Vector3(center.x + Math.cos(angle) * r, 0, center.z + Math.sin(angle) * r);
 }
 
+// A city at night as it looks from far away: whole floors lit or dark, in calm bands instead of single specks
+function floorLights(style) {
+  return canvas(128, 256, (g, w, h) => {
+    g.fillStyle = "#0a0f18"; g.fillRect(0, 0, w, h);
+    for (let y = 2; y < h; y += 8) {
+      const busy = Math.random();
+      const lit = busy < 0.35 ? 0.02 : busy < 0.8 ? 0.25 : 0.75;
+      const warm = Math.random() < (style === "neon" ? 0.5 : 0.65); const floor = 0.3 + Math.random() * 0.5;
+      for (let x = 2; x < w; x += 14) {
+        const k = Math.random() < lit ? floor * (0.7 + Math.random() * 0.3) : 0.05;
+        g.fillStyle = `rgb(${Math.round((warm ? 255 : 190) * k)},${Math.round((warm ? 205 : 220) * k)},${Math.round((warm ? 140 : 255) * k)})`;
+        g.fillRect(x, y, 11, 4);
+      }
+    }
+  });
+}
+
 // Window textures for towers: by day glass, by night lit windows
-function windowTexture(style, night) {
+function windowTexture(style, night, floors = false) {
+  if (night && floors) return floorLights(style);
   return canvas(128, 256, (g, w, h) => {
     const glass = style === "old" ? "#b59a74" : style === "mixed" ? "#8f9aa6" : "#5d7a96";
     g.fillStyle = night ? "#0d1118" : glass; g.fillRect(0, 0, w, h);
@@ -132,9 +169,9 @@ function windowTexture(style, night) {
 
 // ------------------------------------------------------------------ builders
 
-function buildSkyline(spec, center, radius, groundY, distTo, night, mobile) {
+function buildSkyline(spec, center, radius, groundY, distTo, night, mobile, floors) {
   const count = Math.round(spec.count * (mobile ? 0.5 : 1));
-  const tex = windowTexture(spec.style, night);
+  const tex = windowTexture(spec.style, night, floors);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   const mat = new THREE.MeshStandardMaterial({
     map: tex, roughness: night ? 0.8 : 0.25, metalness: night ? 0.1 : 0.55,
@@ -238,7 +275,7 @@ function buildPalms(points, heightAt, distTo, count) {
 
 function buildFloodlights(points, night) {
   // Light towers every ~55 m on alternating sides, with glowing heads facing the track
-  const n = points.length; const poles = []; const heads = []; const frames = [];
+  const n = points.length; const poles = []; const heads = []; const frames = []; const lamps = [];
   let along = 0; let next = 0; let side = 1;
   for (let i = 1; i < n; i += 1) {
     along += points[i].distanceTo(points[i - 1]);
@@ -249,6 +286,7 @@ function buildFloodlights(points, night) {
     const nx = -tz / l; const nz = tx / l;
     const off = side * 24;
     const x = points[i].x + nx * off; const z = points[i].z + nz * off; const y = points[i].y;
+    lamps.push({ x: points[i].x + nx * side * 3, z: points[i].z + nz * side * 3 }); // where its light falls
     poles.push(new THREE.CylinderGeometry(0.16, 0.24, 16, 8).translate(x, y + 8, z));
     // A dark lamp frame tilted down at the track, with six glowing lamps on its face
     const yaw = Math.atan2(-nx * side, -nz * side);
@@ -267,6 +305,7 @@ function buildFloodlights(points, night) {
     }
   }
   const g = new THREE.Group();
+  g.userData.lamps = lamps;
   if (!poles.length) return g;
   g.add(new THREE.Mesh(THREE.mergeGeometries(poles), new THREE.MeshStandardMaterial({ color: "#7d838c", metalness: 0.6, roughness: 0.4 })));
   g.add(new THREE.Mesh(THREE.mergeGeometries(frames), new THREE.MeshStandardMaterial({ color: "#2a2d33", metalness: 0.5, roughness: 0.5 })));
@@ -480,7 +519,8 @@ const PLACE = { ferris: [1.05, 2.4], sphere: [1.0, 0.3], yas: [1.1, 5.0], flames
 /**
  * Restyle a built race scene for its circuit.
  * ctx: { scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt, horizon, mobile, flare, clouds, trees }
- * Returns { tick(dt) } for anything animated.
+ * Optional: light (skip the HDR sky download), calmWater (no mirror in the water), reflections (strength of the sky's reflections), cityFloors (lights by floor), isClosed() (true once the view is gone).
+ * Returns { tick(dt), night, lamps, distTo, palms }.
  */
 export function applyTheme(theme, ctx) {
   const { scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt, horizon, mobile, flare, clouds } = ctx;
@@ -513,12 +553,13 @@ export function applyTheme(theme, ctx) {
   });
 
   // Environment reflections from a real HDR sky (loads in the background)
-  if (theme.env) {
+  if (theme.env && !ctx.light) {
     new THREE.HDRLoader().load(`assets/env/${theme.env}.hdr`, (hdr) => {
+      if (ctx.isClosed?.()) { hdr.dispose(); return; }
       const pmrem = new THREE.PMREMGenerator(renderer);
       hdr.mapping = THREE.EquirectangularReflectionMapping;
       scene.environment = pmrem.fromEquirectangular(hdr).texture;
-      scene.environmentIntensity = night ? 0.6 : 0.28;
+      scene.environmentIntensity = ctx.reflections ?? (night ? 0.6 : 0.28);
       hdr.dispose(); pmrem.dispose();
     }, undefined, () => { /* keep the generated sky reflections */ });
   }
@@ -566,7 +607,7 @@ export function applyTheme(theme, ctx) {
     const size = radius * 8;
     const plane = new THREE.PlaneGeometry(size, size);
     let w;
-    if (!mobile && THREE.Water) {
+    if (!mobile && !ctx.calmWater && THREE.Water) {
       const normals = new THREE.TextureLoader().load("assets/waternormals.jpg", (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; });
       w = new THREE.Water(plane, { textureWidth: 512, textureHeight: 512, waterNormals: normals, sunDirection: sunDirection.clone(), sunColor: night ? 0x99aacc : 0xfff2dd, waterColor: night ? 0x040910 : 0x0a2a40, distortionScale: 1.4, size: 2, fog: true });
       animated.push((dt) => { w.material.uniforms.time.value += dt * 0.6; });
@@ -609,9 +650,11 @@ export function applyTheme(theme, ctx) {
   if (horizon && theme.mountains) horizon.children.forEach((m) => { m.scale.y = 2.4; });
 
   // Trees: palms, or the standard woods retinted and thinned
+  let palms = null;
   if (theme.trees === "palm") {
     if (ctx.trees) ctx.trees.visible = false;
-    scene.add(buildPalms(points, groundAt, (x, z) => (inWater(x, z) ? 0 : distTo(x, z)), Math.round((mobile ? 300 : ctx.ultra ? 1800 : 900) * (theme.treeMul || 1))));
+    palms = buildPalms(points, groundAt, (x, z) => (inWater(x, z) ? 0 : distTo(x, z)), Math.round((mobile ? 300 : ctx.ultra ? 1800 : 900) * (theme.treeMul || 1)));
+    scene.add(palms);
   } else if (ctx.trees) {
     // Trees standing where the ground was lowered for water would float: remove them
     if (water) {
@@ -638,7 +681,7 @@ export function applyTheme(theme, ctx) {
   }
 
   // Skyline, landmarks and floodlights
-  if (theme.skyline) scene.add(buildSkyline(theme.skyline, center, radius, groundY, distTo, night, mobile));
+  if (theme.skyline) scene.add(buildSkyline(theme.skyline, center, radius, groundY, distTo, night, mobile, ctx.cityFloors));
   for (const key of theme.landmarks || []) {
     const make = LANDMARKS[key]; if (!make) continue;
     const obj = make(night);
@@ -651,10 +694,11 @@ export function applyTheme(theme, ctx) {
     scene.add(obj);
     if (obj.userData.spin) animated.push((dt) => { obj.userData.spin.rotation.z += dt * 0.03; });
   }
-  if (theme.flood) scene.add(buildFloodlights(points, night));
+  const floods = theme.flood ? buildFloodlights(points, night) : null;
+  if (floods) scene.add(floods);
   if (ctx.ultra && theme.ground !== "urban") scene.add(buildGrass(points, groundAt, (x, z) => (inWater(x, z) ? 0 : distTo(x, z)), theme, theme.ground === "desert" ? 9000 : 60000));
 
-  return { tick: (dt) => animated.forEach((f) => f(dt)), night };
+  return { tick: (dt) => animated.forEach((f) => f(dt)), night, lamps: floods?.userData.lamps || [], distTo, palms };
 }
 
 // ------------------------------------------------------------------ laptop "Ultra" extras
