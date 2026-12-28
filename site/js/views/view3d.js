@@ -13,7 +13,7 @@ import { LOOKS, applyTheme, circuitTheme, withLook } from "../scene3d/themes.js"
 import { cloudTexture, grassTexture } from "../scene3d/textures.js";
 import { addClouds, addHaze, bakeFloodlights, balanceDaylight, paintGround, shadeWalls } from "../scene3d/ambience.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
-import { loadRealCars, mergeByMaterial, modelKey, realCar } from "../scene3d/realcars.js";
+import { hasOwnTexture, loadRealCars, mergeByMaterial, modelKey, paintedCars, realCar, trackPaint } from "../scene3d/realcars.js";
 import { LEVELS, createGovernor, pickLevel } from "../scene3d/quality.js";
 import { joinScenery, joinWheels, release, splitTrees } from "../scene3d/tidy.js";
 import { pitPath } from "../analysis/pitpath.js";
@@ -214,17 +214,23 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   };
 
   // Computers get the detailed car models from the race game, for cars near the camera only: from further away they look
-  // the same and would cost a lot of drawing. Each model is downloaded when a car that needs it first comes close.
+  // the same and would cost a lot of drawing. Each team's car is downloaded and painted when it first comes close, one at a time.
   // Monaco keeps its own look.
-  const templates = {}; const asked = new Set();
+  const templates = {}; const asked = new Set(); let painting = Promise.resolve();
   const wantsDetail = level.detailed > 0 && !monaco && !navigator.connection?.saveData;
   const DETAIL_WITHIN = 90; // metres
-  const fetchModel = async (key) => {
-    asked.add(key);
-    const template = (await loadRealCars(undefined, [key]))?.[key];
+  const fetchModel = async (team, scheme) => {
+    if (closed) return;
+    let template;
+    if (hasOwnTexture(team)) {
+      const key = modelKey(team);
+      const models = await loadRealCars(undefined, [key]);
+      template = models?.[key] && realCar(models, team, scheme);
+    } else template = (await paintedCars([{ team, scheme }], { sponsors: season >= 2026 })).get(team);
     if (!template || closed) return;
+    trackPaint(template);
     await renderer.compileAsync?.(template, camera, scene); // get the graphics card ready before showing it
-    templates[key] = template; wake();
+    templates[team] = template; wake();
   };
   const swapDetail = () => {
     let made = false;
@@ -232,11 +238,14 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     byDistance.forEach(({ car, d }, i) => {
       const near = d < DETAIL_WITHIN;
       const detail = wantsDetail && near && car.group.visible && i < level.detailed && !car.simple.userData.custom;
-      const key = modelKey(teamOf(car.code));
-      if (detail && !templates[key] && !asked.has(key)) fetchModel(key).catch(() => {});
-      if (detail && templates[key] && !car.detailed && !made) { // one new car a frame, so there is no hitch
+      const team = teamOf(car.code);
+      if (detail && !templates[team] && !asked.has(team)) {
+        asked.add(team);
+        painting = painting.then(() => fetchModel(team, livery(team, driverColor(car.code)))).catch(() => {});
+      }
+      if (detail && templates[team] && !car.detailed && !made) { // one new car a frame, so there is no hitch
         made = true;
-        car.detailed = realCar(templates, teamOf(car.code), livery(teamOf(car.code), driverColor(car.code)));
+        car.detailed = templates[team].clone(true);
         car.detailed.traverse((m) => { m.userData.code = car.code; });
         car.model.add(car.detailed);
       }
@@ -407,6 +416,21 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const camPos = new THREE.Vector3();
   const camLook = new THREE.Vector3();
   let firstFrame = true;
+  // Changing camera or car flies there instead of jumping. Trackside TV cameras still cut from one to the next, as on TV.
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let flight = null;
+  const flyFromHere = () => { if (!calm && !firstFrame) flight = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, done: 0 }; };
+  const fly = (dt) => {
+    if (!flight || cameraMode === "free") { flight = null; return; }
+    flight.done += dt / 0.9;
+    if (flight.done >= 1) { flight = null; return; }
+    const k = flight.done * flight.done * (3 - 2 * flight.done);
+    camera.position.lerpVectors(flight.from, camera.position, k);
+    camera.quaternion.slerpQuaternions(flight.turn, camera.quaternion, k);
+    camera.fov = flight.fov + (camera.fov - flight.fov) * k;
+    camera.updateProjectionMatrix();
+  };
+  let rush = 0; // 0 to 1 with the followed car's speed: the chase view widens a little as it gets faster
   const updateCamera = (dt) => {
     const car = cars.find((c) => c.code === followCode && c.group.visible) || cars.find((c) => c.group.visible);
     if (cameraMode === "overview") {
@@ -428,8 +452,9 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       want = p.clone().addScaledVector(forward, -7.6).add(new THREE.Vector3(0, 2.1, 0));
       look = p.clone().addScaledVector(forward, 14).add(new THREE.Vector3(0, 0.9, 0));
     } else if (cameraMode === "onboard") {
-      want = p.clone().addScaledVector(forward, 0.05).add(new THREE.Vector3(0, car.detailed?.visible ? 1.32 : 1.15, 0));
-      look = p.clone().addScaledVector(forward, 30).add(new THREE.Vector3(0, 0.6, 0));
+      // The real onboard camera sits on the airbox, so the halo, mirrors and front wheels are in the picture
+      want = p.clone().addScaledVector(forward, -0.62).add(new THREE.Vector3(0, car.detailed?.visible ? 1.36 : 1.3, 0));
+      look = p.clone().addScaledVector(forward, 14).add(new THREE.Vector3(0, 0.1, 0));
     } else if (cameraMode === "heli") {
       want = p.clone().addScaledVector(forward, -60).add(new THREE.Vector3(30, 70, 0));
       look = p.clone();
@@ -449,20 +474,19 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       camPos.copy(want);
     }
     // Chase and onboard cameras are fixed to the car (its heading is already smoothed).
+    rush += (Math.min(1, (car.speed || 0) / 330) - rush) * (firstFrame ? 1 : 1 - Math.exp(-dt * 2));
     const rigid = cameraMode === "onboard" || cameraMode === "chase" || firstFrame;
     camPos.lerp(want, rigid ? 1 : 1 - Math.exp(-dt * 4 * Math.max(1, playing ? speed : 1)));
     // At 5x or 20x the car covers far more ground a second, so the camera has to turn faster to hold it.
     camLook.lerp(look, rigid ? 1 : 1 - Math.exp(-dt * 12 * Math.max(1, playing ? speed : 1)));
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    camera.fov = cameraMode === "tv" ? Math.max(24, Math.min(55, 700 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 50 : 55;
+    camera.fov = cameraMode === "tv" ? Math.max(24, Math.min(55, 700 / Math.max(10, camera.position.distanceTo(p)))) : cameraMode === "onboard" ? 75 : cameraMode === "chase" ? 48 + 9 * rush : 55;
     camera.updateProjectionMatrix();
     firstFrame = false;
     for (const other of cars) {
       const distance = other.group.position.distanceTo(camera.position);
       other.label.visible = distance > 18 && !(cameraMode === "onboard" && other === car);
-      // Qualifying laps overlap on track: fade cars that would block the onboard view.
-      if ((cameraMode === "onboard" || (mode === "quali" && cameraMode === "chase")) && other !== car && other.group.position.distanceTo(p) < 12) other.group.visible = false;
     }
     sun.position.copy(p).addScaledVector(sunDirection, 300);
     sun.target.position.copy(p);
@@ -541,7 +565,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   target.querySelectorAll("#mode button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
   playButton.addEventListener("click", () => { if (t >= tMax) t = tMin; setPlaying(!playing); });
   speedSelect.addEventListener("change", () => { speed = Number(speedSelect.value); });
-  followSelect.addEventListener("change", () => { followCode = followSelect.value; firstFrame = true; drawHud(); });
+  followSelect.addEventListener("change", () => { flyFromHere(); followCode = followSelect.value; firstFrame = true; drawHud(); });
   toolPlay.addEventListener("click", (e) => { e.stopPropagation(); playButton.click(); });
   target.querySelector("#t-cam").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -551,6 +575,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   });
   addFullscreen(stage, target.querySelector("#t-fs"), () => { resize(); firstFrame = true; });
   target.querySelector("#camera").addEventListener("change", (e) => {
+    flyFromHere();
     cameraMode = e.target.value;
     controls.enabled = cameraMode === "free";
     if (cameraMode === "free") {
@@ -564,6 +589,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   tower.addEventListener("pointerdown", (e) => {
     const row = e.target.closest(".row");
     if (!row) return;
+    flyFromHere();
     followCode = row.dataset.code; followSelect.value = followCode; firstFrame = true; drawHud();
   });
   // Click a car in the scene to follow it
@@ -577,7 +603,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     raycaster.setFromCamera(pointer, camera);
     const hit = raycaster.intersectObjects(cars.filter((c) => c.group.visible).map((c) => c.model), true)[0];
     if (hit?.object.userData.code) {
-      followCode = hit.object.userData.code; followSelect.value = followCode; firstFrame = true; drawHud();
+      flyFromHere(); followCode = hit.object.userData.code; followSelect.value = followCode; firstFrame = true; drawHud();
     }
   });
   let stopRecording = null;
@@ -666,14 +692,20 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       scrub.value = t;
     }
     updateCamera(dt);
+    fly(dt);
     if (scene.userData.sky) scene.userData.sky.position.copy(camera.position);
     updateHaze?.(camera);
     updateClouds?.(camera);
     look3d?.tick(dt);
     // Cars far from the camera are drawn larger so they stay visible on the whole-track views.
+    const followed = cars.find((c) => c.code === followCode);
     for (const car of cars) {
       const s = Math.min(10, Math.max(1, car.group.position.distanceTo(camera.position) / 90));
       car.model.scale.setScalar(s);
+      // A car right in front of the lens would hide the one being followed. Qualifying laps overlap on track, so there it hides cars further away too.
+      const overlap = mode === "quali" && (cameraMode === "onboard" || cameraMode === "chase") && followed && car.group.position.distanceTo(followed.group.position) < 12;
+      car.model.visible = cameraMode === "free" || car === followed || !(overlap || car.group.position.distanceTo(camera.position) < 5.5);
+      if (!car.model.visible) car.label.visible = false;
       car.label.position.y = 2.4 * s;
       const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((55 * Math.PI) / 360);
       car.label.scale.set(0.075 * k, 0.028 * k, 1);
