@@ -45,7 +45,7 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
         <div class="g-tools"><button class="btn" data-inside aria-pressed="false" hidden>See inside</button><button class="btn" data-map aria-pressed="false">Upgrade map</button><button class="btn" data-save>Download</button></div></div>
       <div class="g-split"><div class="g-stage-wrap">
         <div class="g-stage" id="g-stage"></div>
-        <div class="g-3d-tools" hidden><label>Pull apart <input type="range" min="0" max="100" value="0" data-explode aria-label="Pull the car apart"></label><button class="btn" data-body aria-pressed="false">Hide bodywork</button><button class="btn" data-alone aria-pressed="false" disabled>Only this part</button></div>
+        <div class="g-3d-tools" hidden><label>Pull apart <input type="range" min="0" max="100" value="0" data-explode aria-label="Pull the car apart"></label><button class="btn" data-play>Take it apart</button><button class="btn" data-body aria-pressed="false">Hide bodywork</button><button class="btn" data-alone aria-pressed="false" disabled>Only this part</button></div>
         <div class="g-map-tools" hidden><label><span></span><input type="range" min="1" max="${last}" value="${last}" data-round aria-label="Up to which race"></label></div>
         <div class="g-parts" role="group" aria-label="Parts">${COMPONENTS.map((c) => `<button data-part-id="${c.id}" style="--c:${c.colour}"><i></i>${c.name}</button>`).join("")}</div>
       </div><aside class="g-panel" id="g-panel" aria-live="polite"></aside></div>
@@ -71,8 +71,11 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
     stage.innerHTML = '<p class="g-hint">Drag to turn. Tap a part to pick it.</p>';
     model = mountExploded?.(stage, car, scheme, (id) => pick(id), { original: keep }) || null;
     if (!model) { stage.innerHTML = '<p class="g-hint">3D needs WebGL, which this browser has switched off. The drawings still work.</p>'; return; }
-    model.explode(exploded / 100); model.bodywork(body); model.select(picked || null); if (alone && picked) model.isolate(picked);
+    model.explode(exploded / 100); caption(); model.bodywork(body); model.select(picked || null); if (alone && picked) model.isolate(picked);
   };
+  /** The part's name on the stage while it is shown alone. */
+  const caption = () => { stage.querySelector(".g-alone")?.remove(); const c = alone && component(picked); if (c && view === "3d") stage.insertAdjacentHTML("beforeend", `<div class="g-alone" style="--c:${c.colour}"><b>${c.name}</b><span>${esc(c.material)}</span></div>`); };
+  const playText = () => { $("[data-play]").textContent = exploded > 50 ? "Put it back together" : "Take it apart"; };
   const draw = () => {
     if (view !== "3d" || !model) { model?.stop(); model = null; if (view === "3d") draw3d(); else draw2d(); }
     stage.classList.toggle("is-3d", view === "3d");
@@ -82,7 +85,7 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
     $(".g-map-tools span").textContent = round === last ? `Upgrades over the whole season: ${updates.length}` : `Up to the ${names[round]}: ${until().length}`;
     const count = countBy(updates, "part");
     box.querySelectorAll("[data-part-id]").forEach((b) => { const on = b.dataset.partId === picked; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); b.title = `${count[b.dataset.partId] || 0} upgrades`; });
-    $("[data-alone]").disabled = !picked; $("[data-alone]").classList.toggle("primary", alone); $("[data-alone]").setAttribute("aria-pressed", String(alone)); $("[data-body]").textContent = body ? "Hide bodywork" : "Show bodywork"; $("[data-body]").setAttribute("aria-pressed", String(!body));
+    $("[data-alone]").disabled = !picked; $("[data-alone]").classList.toggle("primary", alone); $("[data-alone]").setAttribute("aria-pressed", String(alone)); $("[data-body]").textContent = body ? "Hide bodywork" : "Show bodywork"; $("[data-body]").setAttribute("aria-pressed", String(!body)); playText(); caption();
   };
 
   const drawPanel = () => {
@@ -123,12 +126,13 @@ export function mountBlueprint(box, car, { updates, calendar, isCurrent, scheme 
     else if (t("[data-clear]")) pick("");
     else if (t("[data-inside]")) { inside = !inside; if (!inside && under(picked)) pick(""); else draw(); }
     else if (t("[data-map]")) { map = !map; draw(); }
+    else if (t("[data-play]")) { const to = exploded > 50 ? 0 : 1; if (alone) { alone = false; model?.isolate(null); draw(); } model?.play(to, (k) => { exploded = Math.round(k * 100); $("[data-explode]").value = exploded; if (k === to) playText(); }); }
     else if (t("[data-body]")) { body = !body; model?.bodywork(body); draw(); }
     else if (t("[data-alone]")) { alone = !alone; model?.isolate(alone ? picked : null); draw(); }
     else if (t("[data-save]")) save();
   });
   box.addEventListener("input", (e) => {
-    if (e.target.matches("[data-explode]")) { exploded = Number(e.target.value); model?.explode(exploded / 100); }
+    if (e.target.matches("[data-explode]")) { exploded = Number(e.target.value); model?.explode(exploded / 100); playText(); }
     if (e.target.matches("[data-round]")) { round = Number(e.target.value); draw(); }
   });
   onVoice(box, drawPanel);
