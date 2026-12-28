@@ -9,6 +9,9 @@ import { buildCar } from "../scene3d/car.js";
 import { carFactory } from "../carmodels.js";
 import { addFullscreen, isFullscreen } from "../fullscreen.js";
 import { createRenderer, contactShadow, buildHorizon, canvasTexture, noise, labelSprite, trackPoints, buildTrack, buildTerrain, buildTrees, makeLocator, interp } from "../scene3d/world.js";
+import { LOOKS, applyTheme, circuitTheme, withLook } from "../scene3d/themes.js";
+import { cloudTexture, grassTexture } from "../scene3d/textures.js";
+import { addClouds, addHaze, bakeFloodlights, balanceDaylight, paintGround, shadeWalls } from "../scene3d/ambience.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
 import { loadRealCars, mergeByMaterial, modelKey, realCar } from "../scene3d/realcars.js";
 import { LEVELS, createGovernor, pickLevel } from "../scene3d/quality.js";
@@ -35,7 +38,8 @@ const CAMERAS = [
 
 // ------------------------------------------------------------------ view
 
-export async function render3d({ season, round, race, target, isCurrent }) {
+// resume: where to carry on after a change that rebuilds the scene (moment, camera, car, look).
+export async function render3d({ season, round, race, target, isCurrent, resume = {} }) {
   target.innerHTML = '<div class="loading">Building the 3D track…</div>';
   const pad = String(round).padStart(2, "0");
   const [track, replay, quali, customCar] = await Promise.all([
@@ -49,8 +53,11 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const modes = [];
   if (replay) modes.push(["race", "Race"]);
   if (quali) modes.push(["quali", "Qualifying laps"]);
-  let mode = modes[0]?.[0];
+  let mode = resume.mode || modes[0]?.[0];
   const mobile = window.matchMedia("(max-width: 640px)").matches;
+
+  const look = resume.look || "usual";
+  const theme = withLook(circuitTheme(race), look); // Monaco has none: its scene stays as it is
 
   target.innerHTML = `
     <div class="panel view3d">
@@ -60,7 +67,8 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         <label>Speed <select id="speed"></select></label>
         <label>Camera <select id="camera">${CAMERAS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
         <label>Follow <select id="follow"></select></label>
-        <label class="muted"><input type="checkbox" id="exaggerate"> Exaggerate hills</label>
+        <label class="muted"><input type="checkbox" id="exaggerate" ${resume.exaggerate ? "checked" : ""}> Exaggerate hills</label>
+        ${theme ? `<label>Look <select id="look">${LOOKS.map(([k, l]) => `<option value="${k}" ${k === look ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
         <label>Quality <select id="quality">${[["auto", "Auto"], ...Object.entries(LEVELS).map(([k, v]) => [k, v.label])].map(([k, l]) => `<option value="${k}" ${k === (saved().quality || "auto") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="muted"><input type="checkbox" id="fps-on" ${saved().fps ? "checked" : ""}> Frame rate</label>
         <button class="btn" id="record" ${canRecord(document.createElement("canvas")) ? "" : "disabled"}>● Record</button>
@@ -78,7 +86,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
         </div>
       </div>
       <input type="range" class="scrubber" id="scrub" step="0.1">
-      <p class="note">Track shape and elevation come from a real pole lap in the F1 timing feed, and the cars move on their real recorded positions. Tap or click a car to follow it. Car colours are styled on each team's colours; they are not the official liveries.${mobile ? "" : ' Detailed car models by Dave Love, kevin and Abu Saif, <a href="assets/LICENSES.md">CC BY 4.0</a>.'}${mobile ? "" : " Drag to look around in Free camera mode, scroll to zoom."}</p>
+      <p class="note">Track shape and elevation come from a real pole lap in the F1 timing feed, and the cars move on their real recorded positions. Tap or click a car to follow it. Car colours are styled on each team's colours; they are not the official liveries.${theme ? " The scenery and light are styled on the place, not a record of the day." : ""}${mobile ? "" : ' Detailed car models by Dave Love, kevin and Abu Saif, <a href="assets/LICENSES.md">CC BY 4.0</a>.'}${mobile ? "" : " Drag to look around in Free camera mode, scroll to zoom."}</p>
     </div>`;
 
   const canvas = target.querySelector("#gl");
@@ -97,14 +105,12 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     sun.shadow.camera.updateProjectionMatrix();
   }
 
-  let exaggerate = 1;
-  let points; let trackGroup; let locate; let cumulative;
-  const grassMap = canvasTexture(256, (ctx, size) => {
+  const exaggerate = resume.exaggerate ? 3 : 1;
+  const grassMap = theme ? grassTexture(level === LEVELS.light) : canvasTexture(256, (ctx, size) => {
     noise(ctx, size, "#ffffff", 90, 12000);
     for (let i = 0; i < size; i += 32) { ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(0, i, size, 16); }
   });
   grassMap.repeat.set(1, 1);
-  let terrain; let trees; let treesNear;
   /** Height of the road beside a point, blended between track points so cars don't step up and down. */
   const roadAt = (idx, x, z) => {
     const n = points.length;
@@ -115,28 +121,53 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     return a.y + (b.y - a.y) * f;
   };
 
-  // Monaco's scene stays as it is.
-  const monaco = /monaco/i.test(race.name);
-  let pitLane = null;
-  const buildScene = () => {
-    for (const old of [trackGroup, terrain?.mesh, trees]) if (old) { scene.remove(old); release(old); }
-    points = trackPoints(track, exaggerate);
-    trackGroup = buildTrack(points, track.corners);
-    scene.add(trackGroup);
-    locate = makeLocator(points);
-    cumulative = [0];
-    for (let i = 1; i < points.length; i += 1) cumulative.push(cumulative[i - 1] + points[i].distanceTo(points[i - 1]));
-    terrain = buildTerrain(points, grassMap);
-    scene.add(terrain.mesh);
-    trees = buildTrees(points, terrain.heightAt, level.trees);
-    treesNear = splitTrees(trees, { simple: !monaco });
+  const monaco = /monaco/i.test(race.name); // its scene stays as it is
+  const points = trackPoints(track, exaggerate);
+  const locate = makeLocator(points);
+  const cumulative = [0];
+  for (let i = 1; i < points.length; i += 1) cumulative.push(cumulative[i - 1] + points[i].distanceTo(points[i - 1]));
+  const center = new THREE.Vector3();
+  points.forEach((p) => center.add(p));
+  center.divideScalar(points.length);
+  const radius = Math.max(...points.map((p) => p.distanceTo(center)));
+  const groundY = Math.min(...points.map((p) => p.y));
+
+  const trackGroup = buildTrack(points, track.corners);
+  scene.add(trackGroup);
+  const terrain = buildTerrain(points, grassMap);
+  if (theme) Object.assign(terrain.mesh.material, { bumpMap: grassMap, bumpScale: 1.2 });
+  scene.add(terrain.mesh);
+  let trees = null;
+  if (theme?.trees !== "palm") {
+    trees = buildTrees(points, terrain.heightAt, Math.round(level.trees * Math.min(1.6, Math.max(1, theme?.treeMul || 1))), { smooth: Boolean(theme) });
     scene.add(trees);
-    const lane = replay && !monaco ? (pitLane ||= pitPath(replay, race.sessions.race?.pits, points)) : null;
-    if (lane) trackGroup.add(buildPitLane(lane, (x, z) => roadAt(locate(x, z), x, z)));
-    decorate(trackGroup, points, track.corners, { mobile, heightAt: terrain.heightAt });
-    joinScenery(trackGroup);
-  };
-  buildScene();
+  }
+  const lane = replay && !monaco ? pitPath(replay, race.sessions.race?.pits, points) : null;
+  if (lane) trackGroup.add(buildPitLane(lane, (x, z) => roadAt(locate(x, z), x, z)));
+  decorate(trackGroup, points, track.corners, { mobile, heightAt: terrain.heightAt });
+  const horizon = buildHorizon(center, radius, groundY);
+  scene.add(horizon);
+  scene.fog.near = radius * 1.2;
+  scene.fog.far = Math.max(radius * 6, radius + 3600);
+
+  // The circuit's own place and light
+  let closed = false;
+  let look3d = null; let updateHaze = null; let updateClouds = null;
+  if (theme) {
+    const clouds = theme.skyPreset.night ? null : addClouds(scene, cloudTexture(), { center, radius, groundY, count: level === LEVELS.light ? 10 : 26 });
+    look3d = applyTheme(theme, {
+      scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt: terrain.heightAt, horizon, mobile, trees,
+      clouds: clouds?.sprites, light: level === LEVELS.light, calmWater: level !== LEVELS.high, cityFloors: true, reflections: theme.skyPreset.night ? 0.6 : 0.5, isClosed: () => closed,
+    });
+    updateClouds = clouds?.update;
+    updateHaze = addHaze(scene, { sky: theme.sky, radius, groundY });
+    paintGround(terrain.mesh, theme.palette);
+    if (!look3d.night) balanceDaylight({ scene, renderer, sun, sky: theme.sky });
+    else bakeFloodlights({ scene, sun, trackGroup, terrain, woods: look3d.palms || trees, lamps: look3d.lamps, distTo: look3d.distTo });
+    scene.add(shadeWalls(points, 20.5));
+  }
+  const treesNear = splitTrees(look3d?.palms || trees, { simple: !monaco });
+  joinScenery(trackGroup);
 
   // Orbit controls for the free camera
   const { OrbitControls } = THREE;
@@ -145,21 +176,14 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   controls.maxPolarAngle = Math.PI / 2 - 0.08;
   controls.minDistance = 6;
   controls.enabled = false;
-  const center = new THREE.Vector3();
-  points.forEach((p) => center.add(p));
-  center.divideScalar(points.length);
-  const radius = Math.max(...points.map((p) => p.distanceTo(center)));
-  scene.fog.near = radius * 1.2;
-  scene.fog.far = Math.max(radius * 6, radius + 3600);
-  scene.add(buildHorizon(center, radius, Math.min(...points.map((p) => p.y))));
 
   // ------------------------------------------------------------ cars
   const driverColor = (code) => race.drivers[code]?.color || "#888888";
   const teamOf = (code) => race.drivers[code]?.team || "";
   let cars = [];
   let tMin = 0; let tMax = 1; let t = 0; let playing = false; let speed = 1;
-  let followCode = null;
-  let cameraMode = "chase";
+  let followCode = resume.followCode || null;
+  let cameraMode = resume.cameraMode || "chase";
 
   const clearCars = () => { cars.forEach((c) => { scene.remove(c.group); release(c.group); }); cars = []; };
   const farCars = new Map(); // one light car per team, for cars too far away to see the detail
@@ -195,7 +219,6 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const templates = {}; const asked = new Set();
   const wantsDetail = level.detailed > 0 && !monaco && !navigator.connection?.saveData;
   const DETAIL_WITHIN = 90; // metres
-  let closed = false;
   const fetchModel = async (key) => {
     asked.add(key);
     const template = (await loadRealCars(undefined, [key]))?.[key];
@@ -345,6 +368,13 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   };
 
   // ------------------------------------------------------------ camera
+  // Trees and palms hide the cars from a camera behind them, and are not found by the ray below.
+  const woods = [];
+  (look3d?.palms || trees)?.children.forEach((m) => { if (theme && m.isInstancedMesh) for (let i = 0; i < m.count; i += 1) { const e = m.instanceMatrix.array; woods.push([e[i * 16 + 12], e[i * 16 + 14]]); } });
+  const behindTree = (from, to) => {
+    const dx = to.x - from.x; const dz = to.z - from.z; const l2 = dx * dx + dz * dz || 1;
+    return woods.some(([x, z]) => { const f = Math.max(0, Math.min(1, ((x - from.x) * dx + (z - from.z) * dz) / l2)); return (from.x + dx * f - x) ** 2 + (from.z + dz * f - z) ** 2 < 20; });
+  };
   // TV camera positions: close to the track and fairly low, so hills and cars keep their depth.
   // Each spot tries a few places and keeps the first with a clear view of its stretch of track.
   const tvCache = new Map();
@@ -368,7 +398,7 @@ export async function render3d({ season, round, race, target, isCurrent }) {
       // Also keep clear of buildings right next to the camera
       const crowded = Array.from({ length: 8 }, (_, k) => pos.clone().add(new THREE.Vector3(Math.cos(k * Math.PI / 4) * 14, -1, Math.sin(k * Math.PI / 4) * 14)))
         .some((q) => blocked(pos, q.clone().addScaledVector(q.clone().sub(pos).normalize(), 4)));
-      if (!crowded && !targets.some((tp) => blocked(pos, tp))) { best = pos; break; }
+      if (!crowded && !targets.some((tp) => blocked(pos, tp) || behindTree(pos, tp))) { best = pos; break; }
     }
     if (!best) best = sp.clone().addScaledVector(side, 16 * inside).add(new THREE.Vector3(0, 20, 0));
     tvCache.set(spot, best);
@@ -530,7 +560,6 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     }
     firstFrame = true;
   });
-  target.querySelector("#exaggerate").addEventListener("change", (e) => { exaggerate = e.target.checked ? 3 : 1; buildScene(); tvCache.clear(); firstFrame = true; updateCars(); });
   scrub.addEventListener("input", () => { t = Number(scrub.value); firstFrame = true; updateCars(); drawHud(); });
   tower.addEventListener("pointerdown", (e) => {
     const row = e.target.closest(".row");
@@ -580,11 +609,16 @@ export async function render3d({ season, round, race, target, isCurrent }) {
   const fpsBox = target.querySelector("#fps");
   fpsBox.hidden = !saved().fps;
   target.querySelector("#fps-on").addEventListener("change", (e) => { save({ fps: e.target.checked }); fpsBox.hidden = !e.target.checked; });
-  target.querySelector("#quality").addEventListener("change", (e) => {
-    save({ quality: e.target.value });
+  // Quality, look and hills change everything that is built, so the scene is made again and carries on from here.
+  const rebuild = (patch = {}) => {
+    const state = { mode, t, followCode, cameraMode, speed, playing, look, exaggerate: Boolean(resume.exaggerate), ...patch };
+    target.style.minHeight = `${target.offsetHeight}px`; // so the page doesn't jump
     runCleanup();
-    render3d({ season, round, race, target, isCurrent });
-  });
+    render3d({ season, round, race, target, isCurrent, resume: state }).finally(() => { target.style.minHeight = ""; });
+  };
+  target.querySelector("#quality").addEventListener("change", (e) => { save({ quality: e.target.value }); rebuild(); });
+  target.querySelector("#look")?.addEventListener("change", (e) => rebuild({ look: e.target.value }));
+  target.querySelector("#exaggerate").addEventListener("change", (e) => rebuild({ exaggerate: e.target.checked }));
 
   const resize = () => {
     wake();
@@ -606,6 +640,13 @@ export async function render3d({ season, round, race, target, isCurrent }) {
 
   setMode(mode);
   resize();
+  if (resume.t != null) {
+    t = resume.t; speed = resume.speed;
+    setPlaying(resume.playing);
+    target.querySelector("#camera").value = cameraMode;
+    controls.enabled = cameraMode === "free";
+    refreshControls(); updateCars(); drawHud();
+  }
   let frame;
   let previous = performance.now();
   let drawnLast = false;
@@ -626,6 +667,9 @@ export async function render3d({ season, round, race, target, isCurrent }) {
     }
     updateCamera(dt);
     if (scene.userData.sky) scene.userData.sky.position.copy(camera.position);
+    updateHaze?.(camera);
+    updateClouds?.(camera);
+    look3d?.tick(dt);
     // Cars far from the camera are drawn larger so they stay visible on the whole-track views.
     for (const car of cars) {
       const s = Math.min(10, Math.max(1, car.group.position.distanceTo(camera.position) / 90));

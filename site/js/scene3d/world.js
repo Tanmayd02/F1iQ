@@ -439,7 +439,7 @@ export function buildTerrain(points, grassMap) {
 }
 
 // Tree shapes: layered, slightly irregular crowns, darker underneath and inside
-function shadeCrown(geo, seed) {
+function shadeCrown(geo, seed, smooth = false) {
   const p = geo.attributes.position; const n = p.count;
   geo.computeBoundingBox();
   const { min, max } = geo.boundingBox;
@@ -448,6 +448,8 @@ function shadeCrown(geo, seed) {
   const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
   for (let i = 0; i < n; i += 1) {
     const x = p.getX(i); const y = p.getY(i); const z = p.getZ(i);
+    // Corners in the same place move together, so a smooth crown has no cracks
+    if (smooth) r = 1 + Math.abs(Math.round(x * 50) * 73856093 ^ Math.round(y * 50) * 19349663 ^ Math.round(z * 50) * 83492791) % 2147483645;
     const j = 1 + (rand() - 0.5) * 0.16;
     p.setXYZ(i, x * j, y + (rand() - 0.5) * 0.25, z * j);
     const h = (y - min.y) / Math.max(0.001, max.y - min.y);
@@ -455,7 +457,7 @@ function shadeCrown(geo, seed) {
     colors[i * 3] = k; colors[i * 3 + 1] = k; colors[i * 3 + 2] = k;
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
+  if (!smooth) geo.computeVertexNormals(); // the round shapes come with smooth ones
   return geo;
 }
 function pineShape() {
@@ -466,15 +468,15 @@ function pineShape() {
   }
   return shadeCrown(THREE.mergeGeometries(layers.map((g) => g.toNonIndexed ? g : g)), 7);
 }
-function broadShape() {
+function broadShape(smooth) {
   const blobs = [[0, 0.6, 0, 3.4], [2.2, -0.2, 0.6, 2.6], [-2.0, 0, -0.8, 2.7], [0.4, -0.4, 2.1, 2.5], [-0.6, -0.1, -2.2, 2.4], [0.3, 2.3, -0.2, 2.3]];
-  const at = (detail) => shadeCrown(THREE.mergeGeometries(blobs.map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, detail).translate(x, y, z))), 11);
+  const at = (detail) => shadeCrown(THREE.mergeGeometries(blobs.map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, detail).translate(x, y, z))), 11, smooth);
   const full = at(2);
   full.userData.simple = at(1); // a quarter of the triangles, for trees far away (see tidy.js)
   return full;
 }
 
-export function buildTrees(points, heightAt, count, { classic = false } = {}) {
+export function buildTrees(points, heightAt, count, { classic = false, smooth = false } = {}) {
   const group = new THREE.Group();
   let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
   for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
@@ -488,7 +490,7 @@ export function buildTrees(points, heightAt, count, { classic = false } = {}) {
     new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), leaf, count),
   ] : [
     new THREE.InstancedMesh(pineShape(), leaf, count),
-    new THREE.InstancedMesh(broadShape(), leaf, count),
+    new THREE.InstancedMesh(broadShape(smooth), leaf, count),
   ];
   const bark = new THREE.MeshStandardMaterial({ color: "#4d3520", roughness: 1 });
   const trunkGeo = new THREE.CylinderGeometry(0.3, 0.55, 4, 7);
