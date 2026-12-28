@@ -129,3 +129,10 @@
 .g-helmet-stage { position: relative; display: block; flex: none; width: 170px; height: 150px; cursor: grab; } .g-helmet-stage canvas { width: 100%; height: 100%; display: block; }
 .profile-helmet { margin: 0 0 0 auto; text-align: center; } .profile-helmet .g-helmet-stage { width: 230px; height: 200px; } .profile-helmet figcaption { font-size: 12px; color: #c3cfee; }
 @media (max-width: 720px) { .g-helmets { gap: 10px; } .g-helmet { flex-direction: column; text-align: center; gap: 2px; padding: 8px; } .g-helmet-stage { width: 100%; height: 120px; } .g-helmet b { font-size: 16px; } .profile-helmet { margin: 0 auto; } .profile-helmet .g-helmet-stage { width: 200px; height: 160px; margin: 0 auto; } }
+/* The showroom's close looks and lights */
+.g-close { display: flex; gap: 8px; } .g-close[hidden] { display: none; } @media (min-width: 721px) { .g-close { padding: 0 8px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); } }
+.car-stage::before { content: ""; position: absolute; inset: 0; background: #050506; opacity: 0; transition: opacity .8s; pointer-events: none; } .car-stage.is-dim::before { opacity: .85; } .car-stage canvas { position: relative; }
+@media (prefers-reduced-motion: reduce) { .car-stage::before { transition: none; } }
+.g-alone { position: absolute; left: 16px; bottom: 14px; max-width: min(46ch, calc(100% - 32px)); display: grid; gap: 2px; padding-left: 12px; border-left: 3px solid var(--c); color: #e6efff; pointer-events: none; } .g-alone b { font-size: 18px; } .g-alone span { font-size: 13px; color: #b9c8ea; }
+/* Small stages: the floor fades out before the edge of the box */
+.car-stage:not(.g-show-stage) canvas { -webkit-mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent); mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent); }

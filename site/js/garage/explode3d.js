@@ -5,6 +5,8 @@ import * as THREE from "../../vendor/three.min.js";
 import { painter, loft, plate, boxG, rod, colorize, luminance, sharedMaterials, paintMaterial, sidewallMaterial } from "../scene3d/car.js";
 import { detailedParts } from "./realmodel.js";
 import { studio, whenNear } from "./studio.js";
+import { finish } from "./finish.js";
+import { share } from "./stages.js";
 import { features } from "./carshape.js";
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -13,6 +15,11 @@ const AWAY = {
   "front-wing": [0, -0.05, 1.5], nose: [0, 0.35, 0.95], "front-suspension": [0, 0, 0.35], "brake-ducts": [0, 0, 0], halo: [0, 1.15, 0.1], cockpit: [0, 0.25, 0.1],
   sidepods: [0, 1.0, -0.35], floor: [0, -0.75, 0], diffuser: [0, -0.55, -0.75], "energy-store": [0, 0.1, -0.25], "power-unit": [0, 0.15, -0.6], gearbox: [0, 0.15, -1.0],
   "rear-suspension": [0, 0.05, -1.0], "rear-structure": [0, 0.2, -1.6], "rear-wing": [0, 0.75, -1.7], tyres: [0, 0, 0],
+};
+/** The side each part is best seen from when it is shown alone: [yaw, pitch]. */
+const BEST = {
+  "front-wing": [0.5, 0.42], nose: [0.7, 0.35], "front-suspension": [0.35, 0.3], "brake-ducts": [0.9, 0.25], halo: [0.75, 0.4], cockpit: [0.6, 0.55], sidepods: [2.2, 0.4], floor: [0.7, 0.75], diffuser: [2.75, 0.12],
+  "energy-store": [0.8, 0.4], "power-unit": [0.9, 0.42], gearbox: [2.3, 0.35], "rear-suspension": [2.8, 0.3], "rear-structure": [2.5, 0.25], "rear-wing": [2.55, 0.22], tyres: [0.9, 0.25],
 };
 const BODYWORK = new Set(["sidepods", "nose", "halo"]);
 
@@ -23,12 +30,13 @@ function buildParts(car, scheme) {
   const parts = Object.fromEntries(Object.keys(AWAY).map((id) => [id, new THREE.Group()]));
   const mats = {
     engine: new THREE.MeshStandardMaterial({ color: "#8d9099", roughness: 0.35, metalness: 0.9 }), head: new THREE.MeshStandardMaterial({ color: "#c0392b", roughness: 0.4, metalness: 0.5 }),
-    battery: new THREE.MeshStandardMaterial({ color: "#1aa88f", roughness: 0.45, metalness: 0.35 }), motor: new THREE.MeshStandardMaterial({ color: "#facc15", roughness: 0.35, metalness: 0.6 }),
+    battery: new THREE.MeshStandardMaterial({ emissive: "#0c6f5c", emissiveIntensity: 0.55, color: "#1aa88f", roughness: 0.45, metalness: 0.35 }), motor: new THREE.MeshStandardMaterial({ color: "#facc15", roughness: 0.35, metalness: 0.6 }),
     hot: new THREE.MeshStandardMaterial({ color: "#a8765a", roughness: 0.4, metalness: 0.9 }), box: new THREE.MeshStandardMaterial({ color: "#4b5160", roughness: 0.45, metalness: 0.7 }),
     disc: new THREE.MeshStandardMaterial({ color: "#3a3a40", roughness: 0.7, metalness: 0.2 }), caliper: new THREE.MeshStandardMaterial({ color: "#d9a441", roughness: 0.3, metalness: 0.8 }),
     rad: new THREE.MeshStandardMaterial({ color: "#6c7a92", roughness: 0.6, metalness: 0.6 }), light: new THREE.MeshStandardMaterial({ color: "#ff2020", emissive: "#ff2020", emissiveIntensity: 1.4 }),
     rodHi: new THREE.MeshStandardMaterial({ color: "#ffd23f", roughness: 0.4, metalness: 0.3, emissive: "#5a4200" }),
   };
+  for (const [k, finish] of [["engine", "cast"], ["head", "cast"], ["box", "cast"], ["hot", "metal"], ["motor", "metal"], ["rad", "fins"], ["disc", "disc"]]) mats[k].userData.finish = finish;
   const add = (id, g, mat, at = null) => { const mesh = new THREE.Mesh(g, mat); if (at) mesh.position.set(...at); parts[id].add(mesh); return mesh; };
   const painted = (id, g, color) => add(id, color ? colorize(g, color) : g, paint);
   const W = next ? 0.95 : 1.0;
@@ -165,14 +173,21 @@ const HIDDEN = ["power-unit", "energy-store", "gearbox"];
 async function allParts(car, scheme, original) {
   const drawn = buildParts(car, scheme); let real = null;
   try { real = await detailedParts(car, scheme, { original }); } catch { /* the drawn car still works */ }
-  if (!real) return { groups: drawn, materials: drawn.materials, drawn: Object.keys(AWAY) };
+  if (!real) { const look = finish(Object.fromEntries(Object.keys(AWAY).map((id) => [id, drawn[id]]))); return { groups: drawn, materials: [...drawn.materials, ...look.materials], lamps: look.lamps, shell: false }; }
   const groups = {};
   for (const id of Object.keys(AWAY)) {
     const g = groups[id] = new THREE.Group(); if (real.groups[id]) g.add(...real.groups[id].children.slice());
     if (HIDDEN.includes(id) || !real.groups[id]) for (const c of drawn[id].children.slice()) g.add(c); else drawn[id].traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     for (const c of g.children) if (c.userData.corner) c.userData.away = [c.userData.corner[1] * SIDEWAYS[id], 0, 0];
   }
-  return { groups, materials: [...drawn.materials, ...real.materials], drawn: HIDDEN };
+  const look = finish(groups, (m) => real.info.paint.test(m.name));
+  return { groups, materials: [...drawn.materials, ...real.materials, ...look.materials], lamps: look.lamps, shell: true };
+}
+/** The pieces of a model share one list of points, so three.js would measure the whole car. This measures only the piece's own. */
+function measure(g) {
+  if (g.userData.measured || !g.index) return; const p = g.attributes.position; const v = new THREE.Vector3(); const box = new THREE.Box3();
+  for (const i of g.index.array) box.expandByPoint(v.fromBufferAttribute(p, i));
+  g.boundingBox = box; g.userData.measured = true;
 }
 const SIDEWAYS = { tyres: 0.95, "brake-ducts": 0.62, "front-suspension": 0.28, "rear-suspension": 0.28 };
 
@@ -181,24 +196,31 @@ export function mountExploded(box, car, scheme, onPick = () => {}, { original = 
   let parts = null; let made = null; const state = { explode: 0, want: 0, body: true, only: null, on: null }; const glow = new Map(); const box3 = new THREE.Box3(); let turn = 0;
   const frame = (dt, view) => {
     if (!parts) return false; let moving = false;
-    if (Math.abs(state.want - state.explode) > 0.002) { state.explode += (state.want - state.explode) * Math.min(1, dt * 7); apply(); moving = true; }
+    if (Math.abs(state.want - state.explode) > 0.002) {
+      const gap = state.want - state.explode; state.explode += Math.sign(gap) * Math.min(Math.abs(gap), dt * (state.slow ? 0.42 : 1.6)); if (Math.abs(state.want - state.explode) <= 0.002) state.explode = state.want; // a steady pace, so each stage can be followed
+      apply(); state.onMove?.(state.explode); moving = true;
+    }
     const want = state.only ? focus() : { at: V(0, 0.4 + state.explode * 0.2, -state.explode * 0.1), scale: 1 + state.explode * 0.5 };
+    if (state.only && !still && !state.held && !view.spin) { turntable += dt; view.spin = turntable > 1.2; moving = true; }
     if (view.target.distanceTo(want.at) > 0.004) { view.target.lerp(want.at, Math.min(1, dt * 7)); moving = true; }
     if (Math.abs(scale - want.scale) > 0.004) { const next = scale + (want.scale - scale) * Math.min(1, dt * 7); view.dist *= next / scale; scale = next; moving = true; }
     return moving;
   };
-  let scale = 1; const focus = () => { box3.setFromObject(parts[state.only]); return { at: box3.getCenter(V(0, 0, 0)), scale: Math.max(0.2, box3.getSize(V(0, 0, 0)).length() * 0.2) }; };
+  let scale = 1; let turntable = 0; const still = matchMedia("(prefers-reduced-motion: reduce)").matches; const focus = () => { box3.setFromObject(parts[state.only]); return { at: box3.getCenter(V(0, 0, 0)), scale: Math.max(0.2, box3.getSize(V(0, 0, 0)).length() * 0.24) }; };
   const view = studio(box, { label: `3D ${car.chassis} that can be pulled apart`, yaw: 0.75, pitch: 0.4, dist: 7.6, floor: false, frame, onTap: (ray) => {
     if (!parts) return; let o = ray.intersectObjects(view.car.children.filter((g) => g.visible), true)[0]?.object; while (o && !o.userData.id) o = o.parent; if (o) onPick(o.userData.id);
   } });
   if (!view) return null;
+  view.canvas.addEventListener("pointerdown", () => { state.held = true; });
   const note = document.createElement("span"); note.className = "car-loading"; note.textContent = "Loading the 3D car…"; note.setAttribute("role", "status"); box.append(note);
 
   function apply() {
     view.shade.visible = !state.only && state.explode < 0.4;
     for (const [id, g] of Object.entries(parts)) {
-      g.position.set(...AWAY[id].map((v) => v * state.explode)); g.children.forEach((c) => { if (c.userData.away) { const p = c.userData.home || (c.userData.home = c.position.clone()); c.position.set(p.x + c.userData.away[0] * state.explode, p.y, p.z); } });
+      const out = share(id, state.explode); g.position.set(...AWAY[id].map((v) => v * out)); g.children.forEach((c) => { if (c.userData.away) { const p = c.userData.home || (c.userData.home = c.position.clone()); c.position.set(p.x + c.userData.away[0] * out, p.y, p.z); } });
       g.visible = state.only ? id === state.only : state.body || !BODYWORK.has(id);
+      // Our sketch of the engine doesn't fit inside every body, so it stays out of sight until the covers are off.
+      if (!state.only && made.shell && HIDDEN.includes(id) && state.body && id !== state.on && share("sidepods", state.explode) < 0.02) g.visible = false;
       g.traverse((o) => { if (!o.isMesh) return; const own = o.userData.own || (o.userData.own = o.material); if (id !== state.on || state.only) { o.material = own; return; }
         if (!glow.has(own)) { const c = own.clone(); c.onBeforeCompile = own.onBeforeCompile; c.customProgramCacheKey = own.customProgramCacheKey; c.emissive = new THREE.Color("#ffb000"); c.emissiveMap = null; c.emissiveIntensity = 0.42; glow.set(own, c); } o.material = glow.get(own); });
     }
@@ -206,10 +228,17 @@ export function mountExploded(box, car, scheme, onPick = () => {}, { original = 
   const forget = () => { view.car.clear(); for (const g of glow.values()) g.dispose(); glow.clear(); made?.materials.forEach((m) => m.dispose()); made = null; parts = null; };
   const build = async (colours, keep) => {
     const mine = ++turn; const next = await allParts(car, colours, keep); if (mine === turn && !view.gone()) await view.prepare(Object.values(next.groups)); if (mine !== turn || view.gone()) { next.materials.forEach((m) => m.dispose()); return; }
-    forget(); made = next; parts = Object.fromEntries(Object.keys(AWAY).map((id) => [id, next.groups[id]])); for (const [id, g] of Object.entries(parts)) { g.userData.id = id; view.car.add(g); }
+    forget(); made = next; view.lamps(next.lamps); if (state.only) next.groups[state.only].traverse((o) => { if (o.isMesh) measure(o.geometry); }); parts = Object.fromEntries(Object.keys(AWAY).map((id) => [id, next.groups[id]])); for (const [id, g] of Object.entries(parts)) { g.userData.id = id; view.car.add(g); }
     note.remove(); apply(); view.wake(true);
   };
   whenNear(box, () => build(scheme, original));
   const set = (more) => { Object.assign(state, more); if (parts) apply(); view.wake(true); };
-  return { explode: (v) => { state.want = v; view.wake(true); }, bodywork: (v) => set({ body: v }), isolate: (id) => set({ only: id }), select: (id) => set({ on: id }), setScheme: (s, { original: keep = false } = {}) => build(s, keep), look: view.look, stop: () => { turn += 1; forget(); view.stop(); } };
+  return {
+    explode: (v) => { state.want = v; state.slow = false; state.onMove = null; view.wake(true); }, bodywork: (v) => set({ body: v }),
+    /** Pulls the car apart, or puts it back, one stage after another. onMove(k): told how far it is, for the slider. */
+    play: (v, onMove) => { state.want = v; state.slow = !still; state.onMove = onMove; view.wake(true); },
+    /** Shows one part alone, from its best side, and turns it slowly until someone takes hold of it. */
+    isolate: (id) => { if (id === state.only) return; if (id) { parts?.[id].traverse((o) => { if (o.isMesh) measure(o.geometry); }); const [yaw, pitch] = BEST[id]; view.glide({ yaw, pitch }, 0.9); } else view.view.spin = false; turntable = 0; set({ only: id, held: false }); },
+    select: (id) => set({ on: id }), setScheme: (s, { original: keep = false } = {}) => build(s, keep), look: view.look, stop: () => { turn += 1; forget(); view.stop(); },
+  };
 }

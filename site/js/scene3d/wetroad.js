@@ -130,13 +130,13 @@ function wetten(trackGroup, shared) {
 }
 
 /** Draws the scene upside down below the road at the followed car, a third as sharp. */
-function createMirror(renderer, scene, camera, shared, road) {
+export function createMirror(renderer, scene, camera, shared, road, share = 3) {
   const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   shared.mirror.value = target.texture;
   const eye = new THREE.PerspectiveCamera(); const normal = new THREE.Vector3(); const at = new THREE.Vector3(); const v = new THREE.Vector3(); const look = new THREE.Vector3(); const turn = new THREE.Matrix4();
   const plane = new THREE.Plane(); const clip = new THREE.Vector4(); const q = new THREE.Vector4(); const up = new THREE.Vector3(); const size = new THREE.Vector2();
   return {
-    resize() { renderer.getDrawingBufferSize(size); target.setSize(Math.max(4, Math.round(size.x / 3)), Math.max(4, Math.round(size.y / 3))); },
+    resize() { renderer.getDrawingBufferSize(size); target.setSize(Math.max(4, Math.round(size.x / share)), Math.max(4, Math.round(size.y / share))); },
     draw(point, slope, hide) {
       at.copy(point); normal.copy(slope);
       camera.updateMatrixWorld();

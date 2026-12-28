@@ -153,7 +153,7 @@ export function paintPicture(scheme, view) {
 
 /** Glossy paint that takes its colour from paintMap by where each pixel is on the car. */
 export function rulePaint(scheme, options = {}) {
-  const map = paintMap(scheme); const m = new THREE.MeshPhysicalMaterial({ roughness: 0.36, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.07, side: THREE.DoubleSide, ...options });
+  const map = paintMap(scheme); const m = new THREE.MeshPhysicalMaterial({ userData: { finish: "paint" }, roughness: 0.36, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.07, side: THREE.DoubleSide, ...options });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.carPaint = { value: map };
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 onCar;").replace("#include <begin_vertex>", "#include <begin_vertex>\nonCar = position;");
@@ -168,7 +168,7 @@ export function rulePaint(scheme, options = {}) {
 
 /** Black tyres with the red band of the soft compound, for models that come without tyre textures. */
 function tyreMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: "#17171a", roughness: 0.82, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ userData: { finish: "rubber" }, color: "#17171a", roughness: 0.82, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 onCar;").replace("#include <begin_vertex>", "#include <begin_vertex>\nonCar = position;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 onCar;").replace("#include <color_fragment>", `#include <color_fragment>
@@ -178,8 +178,8 @@ function tyreMaterial() {
   };
   m.customProgramCacheKey = () => "tyre-band"; return m;
 }
-/** Colours for the dark parts of models that come without textures: [material name, colour, roughness, metalness]. */
-const PLAIN = [[/tread|sidewall/i], [/chrome/i, "#9a9ea6", 0.25, 0.9], [/disc/i, "#3a3a40", 0.7, 0.3], [/hub|_wheel$/i, "#26272c", 0.35, 0.6], [/light|red/i, "#5a0d10", 0.4, 0], [/./, "#1a1b1f", 0.5, 0.35]];
+/** Colours for the dark parts of models that come without textures: [material name, colour, roughness, metalness, finish]. */
+const PLAIN = [[/tread|sidewall/i], [/chrome/i, "#9a9ea6", 0.25, 0.9, "metal"], [/disc/i, "#3a3a40", 0.7, 0.3, "disc"], [/hub|_wheel$/i, "#26272c", 0.35, 0.6, "metal"], [/light|red/i, "#5a0d10", 0.4, 0, "light"], [/./, "#1a1b1f", 0.5, 0.35, "carbon"]];
 
 /**
  * The detailed car: { id: THREE.Group }, plus materials to dispose. Resolves to null when this car has no model.
@@ -188,11 +188,11 @@ const PLAIN = [[/tread|sidewall/i], [/chrome/i, "#9a9ea6", 0.25, 0.9], [/disc/i,
 export async function detailedParts(car, scheme, { original = false } = {}) {
   const info = modelFor(car); if (!info) return null;
   const pieces = await loadModel(info.file); const keep = original && info.own && info.textured; const made = []; const make = (m) => { made.push(m); return m; };
-  const { second, base, partPaint } = painter(scheme); const gloss = (color) => make(new THREE.MeshPhysicalMaterial({ color, roughness: 0.36, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.07, side: THREE.DoubleSide }));
+  const { second, base, partPaint } = painter(scheme); const gloss = (color) => make(new THREE.MeshPhysicalMaterial({ userData: { finish: "paint" }, color, roughness: 0.36, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.07, side: THREE.DoubleSide }));
   const body = keep ? null : make(rulePaint(scheme));
   const flat = keep ? {} : { "front-wing": gloss(partPaint("frontWing", luminance(second) > 0.02 ? second : base)), "rear-wing": gloss(partPaint("rearWing", second)), halo: gloss(partPaint("halo", second)) };
   const dull = new Map();
-  const plain = (m) => { const at = PLAIN.findIndex(([name]) => name.test(m.name.replace(/redbull/i, ""))); if (!dull.has(at)) { const [, color, roughness, metalness] = PLAIN[at]; dull.set(at, make(at ? new THREE.MeshStandardMaterial({ color, roughness, metalness, side: THREE.DoubleSide }) : tyreMaterial())); } return dull.get(at); };
+  const plain = (m) => { const at = PLAIN.findIndex(([name]) => name.test(m.name.replace(/redbull/i, ""))); if (!dull.has(at)) { const [, color, roughness, metalness, finish] = PLAIN[at]; dull.set(at, make(at ? new THREE.MeshStandardMaterial({ color, roughness, metalness, side: THREE.DoubleSide, userData: { finish } }) : tyreMaterial())); } return dull.get(at); };
   const groups = {};
   for (const [id, list] of Object.entries(pieces)) {
     const g = groups[id] = new THREE.Group();

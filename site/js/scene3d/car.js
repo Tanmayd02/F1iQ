@@ -46,11 +46,12 @@ function sharedMaterials() {
     metal: new THREE.MeshStandardMaterial({ color: "#9a9aa2", roughness: 0.3, metalness: 1 }),
     visor: new THREE.MeshPhysicalMaterial({ color: "#111", roughness: 0.05, metalness: 0.6, clearcoat: 1 }),
   };
+  for (const [m, finish] of [["carbon", "carbon"], ["dark", "carbon"], ["tyre", "rubber"], ["rim", "metal"], ["metal", "metal"]]) shared[m].userData.finish = finish; // for garage/finish.js
   return shared;
 }
 
 const paintMaterial = () => new THREE.MeshPhysicalMaterial({
-  vertexColors: true, roughness: 0.32, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08,
+  vertexColors: true, roughness: 0.32, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08, userData: { finish: "paint" },
 });
 
 /** Tyre sidewall: rubber with lettering and a stripe in the compound colour. */
