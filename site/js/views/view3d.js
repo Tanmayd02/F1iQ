@@ -14,6 +14,8 @@ import { cloudTexture, grassTexture } from "../scene3d/textures.js";
 import { addClouds, addHaze, bakeFloodlights, balanceDaylight, paintGround, shadeWalls } from "../scene3d/ambience.js";
 import { decorate, skyAndLight } from "../scene3d/scenery.js";
 import { hasOwnTexture, loadRealCars, mergeByMaterial, modelKey, paintedCars, realCar, trackPaint } from "../scene3d/realcars.js";
+import { createEffects } from "../scene3d/effects.js";
+import { findWheels, spin, wheelDiscs } from "../scene3d/wheelblur.js";
 import { LEVELS, createGovernor, pickLevel } from "../scene3d/quality.js";
 import { joinScenery, joinWheels, release, splitTrees } from "../scene3d/tidy.js";
 import { pitPath } from "../analysis/pitpath.js";
@@ -97,6 +99,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, level.sharpness));
 
   const scene = new THREE.Scene();
+  const labels = new THREE.Scene(); // names are drawn last, over the finished picture
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 12000);
   const { sun, sunDirection } = skyAndLight(scene, renderer, { mobile });
   sun.shadow.mapSize.setScalar(level.shadow);
@@ -157,7 +160,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     const clouds = theme.skyPreset.night ? null : addClouds(scene, cloudTexture(), { center, radius, groundY, count: level === LEVELS.light ? 10 : 26 });
     look3d = applyTheme(theme, {
       scene, renderer, sun, sunDirection, terrain, trackGroup, points, center, radius, groundY, heightAt: terrain.heightAt, horizon, mobile, trees,
-      clouds: clouds?.sprites, light: level === LEVELS.light, calmWater: level !== LEVELS.high, cityFloors: true, reflections: theme.skyPreset.night ? 0.6 : 0.5, isClosed: () => closed,
+      clouds: clouds?.sprites, light: level === LEVELS.light, calmWater: level !== LEVELS.high, cityFloors: true, reflections: theme.skyPreset.night ? 0.6 : 0.75, isClosed: () => closed,
     });
     updateClouds = clouds?.update;
     updateHaze = addHaze(scene, { sky: theme.sky, radius, groundY });
@@ -185,7 +188,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   let followCode = resume.followCode || null;
   let cameraMode = resume.cameraMode || "chase";
 
-  const clearCars = () => { cars.forEach((c) => { scene.remove(c.group); release(c.group); }); cars = []; };
+  const clearCars = () => { cars.forEach((c) => { scene.remove(c.group); labels.remove(c.label); release(c.group); release(c.label); }); cars = []; };
   const farCars = new Map(); // one light car per team, for cars too far away to see the detail
 
   const makeCar = (code) => {
@@ -206,8 +209,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     if (far) model.add(far);
     group.add(model);
     const label = labelSprite(code, driverColor(code));
-    label.position.y = 3.2;
-    group.add(label);
+    labels.add(label);
     scene.add(group);
     model.traverse((m) => { m.userData.code = code; });
     return { code, group, model, simple, far, detailed: null, label, heading: 0, speed: 0, out: false };
@@ -229,6 +231,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     } else template = (await paintedCars([{ team, scheme }], { sponsors: season >= 2026 })).get(team);
     if (!template || closed) return;
     trackPaint(template);
+    template.userData.wheelsAt = findWheels(template);
     await renderer.compileAsync?.(template, camera, scene); // get the graphics card ready before showing it
     templates[team] = template; wake();
   };
@@ -245,9 +248,12 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       }
       if (detail && templates[team] && !car.detailed && !made) { // one new car a frame, so there is no hitch
         made = true;
-        car.detailed = templates[team].clone(true);
+        const template = templates[team];
+        car.detailed = template.clone(true);
         car.detailed.traverse((m) => { m.userData.code = car.code; });
         car.model.add(car.detailed);
+        car.discs = wheelDiscs(template.userData.wheelsAt);
+        if (car.discs) car.detailed.add(car.discs);
       }
       const full = Boolean(detail && car.detailed);
       if (car.detailed) car.detailed.visible = full;
@@ -628,9 +634,23 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
   const watcher = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
   watcher?.observe(stage);
 
+  let effects = null; // Monaco keeps its plain picture
+  if (theme && level.effects) {
+    try { effects = createEffects(renderer, scene, camera, { sky: theme.sky, level }); } catch (e) { console.warn("3D effects unavailable", e); }
+  }
+  renderer.info.autoReset = false; // a frame is drawn in several steps
+  const draw = (dt) => {
+    renderer.info.reset();
+    if (effects) effects.render({ dt, speed, moving: playing && cameraMode !== "free" && cameraMode !== "overview", car: cars.find((c) => c.code === followCode)?.group.position });
+    else renderer.render(scene, camera);
+    renderer.autoClear = false;
+    renderer.render(labels, camera);
+    renderer.autoClear = true;
+  };
+
   // Hold a steady frame rate: lose a little when the computer or phone can't keep up, and take sharpness back when it can.
   const sharpest = renderer.getPixelRatio();
-  const governor = createGovernor({ sharpest, softest: Math.min(sharpest, level.softest), setSharpness: (r) => { renderer.setPixelRatio(r); resize(); } });
+  const governor = createGovernor({ sharpest, softest: Math.min(sharpest, level.softest), dropEffect: () => Boolean(effects?.drop()), setSharpness: (r) => { renderer.setPixelRatio(r); resize(); } });
   const keepSmooth = (ms) => { if (!stopRecording) governor.sample(ms); }; // a recording must keep its size
   const fpsBox = target.querySelector("#fps");
   fpsBox.hidden = !saved().fps;
@@ -656,6 +676,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
         : Math.round(Math.max(320, Math.min(window.innerHeight * 0.72, width * 0.6)));
     stage.style.height = full ? "" : `${height}px`;
     renderer.setSize(width, height, false);
+    effects?.resize();
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   };
@@ -706,7 +727,10 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       const overlap = mode === "quali" && (cameraMode === "onboard" || cameraMode === "chase") && followed && car.group.position.distanceTo(followed.group.position) < 12;
       car.model.visible = cameraMode === "free" || car === followed || !(overlap || car.group.position.distanceTo(camera.position) < 5.5);
       if (!car.model.visible) car.label.visible = false;
-      car.label.position.y = 2.4 * s;
+      car.label.position.copy(car.group.position); car.label.position.y += 2.4 * s;
+      if (!car.group.visible) car.label.visible = false;
+      else if (cameraMode === "free" || cameraMode === "overview") car.label.visible = true;
+      if (car.discs) spin(car.discs, playing ? car.speed : 0);
       const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((55 * Math.PI) / 360);
       car.label.scale.set(0.075 * k, 0.028 * k, 1);
     }
@@ -716,7 +740,7 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
       drawHud(); lastHud = now;
       if (!fpsBox.hidden) fpsBox.textContent = `${Math.round(governor.fps)} fps · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1e6).toFixed(1)}M triangles · ${governor.ratio}x`;
     }
-    renderer.render(scene, camera);
+    draw(dt);
   };
   frame = requestAnimationFrame(tick);
   cleanup.push(() => {
@@ -726,6 +750,8 @@ export async function render3d({ season, round, race, target, isCurrent, resume 
     closed = true;
     controls.dispose();
     release(scene);
+    release(labels);
+    effects?.dispose();
     farCars.forEach(release);
     renderer.dispose();
     renderer.forceContextLoss();
