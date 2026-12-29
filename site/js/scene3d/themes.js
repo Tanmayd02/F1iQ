@@ -53,7 +53,7 @@ const CIRCUITS = [
   [/Las Vegas/, { ground: "urban", sky: "night", trees: "palm", treeMul: 0.25, env: "moonless_golf_1k", skyline: { angle: 1.4, count: 110, min: 70, max: 300, style: "neon", dist: 0.95 }, landmarks: ["sphere"], flood: true, horizon: ["#191a22", "#121319"], stand: "#7b2cbf" }],
   [/Qatar/, { ground: "desert", sky: "night", trees: "palm", treeMul: 0.2, env: "moonless_golf_1k", flood: true, horizon: ["#2a2620", "#191a20"], stand: "#8a1538" }],
   [/Abu Dhabi/, { ground: "desert", sky: "golden", trees: "palm", treeMul: 0.6, env: "venice_sunset_1k", water: { angle: 5.6, size: 0.7 }, landmarks: ["yas"], flood: true, horizon: ["#7a6248", "#8d7b74"], stand: "#00843d" }],
-  [/Azerbaijan/, { ground: "urban", sky: "golden", trees: "palm", treeMul: 0.3, env: "venice_sunset_1k", skyline: { angle: 2.0, count: 80, min: 20, max: 120, style: "old", dist: 1.0 }, water: { angle: 4.9, size: 1.0 }, landmarks: ["flames"], stand: "#0092bc" }],
+  [/Azerbaijan/, { ground: "urban", sky: "golden", trees: "palm", treeMul: 0.3, env: "venice_sunset_1k", skyline: { angle: 2.0, count: 80, min: 20, max: 120, style: "old", dist: 1.0 }, water: { angle: 4.9, size: 1.0 }, landmarks: ["flames"], stand: "#0092bc", street: { style: "old", min: 9, max: 26, oldWall: [0.42, 0.56] } }],
 ];
 
 /** The look for this race's circuit, or null for circuits that keep the original scene. */
@@ -168,6 +168,73 @@ function windowTexture(style, night, floors = false) {
 }
 
 // ------------------------------------------------------------------ builders
+
+const TINTS = [[1, 1, 1], [1.15, 1.12, 1.05], [1.35, 1.3, 1.22], [0.95, 0.85, 0.75], [1.25, 1.18, 1.0], [0.8, 0.86, 0.95]];
+
+/** Buildings close to both sides of a street circuit, plus a stretch of crenellated old city wall. */
+function buildStreetBlocks(points, spec, groundAt, distTo, night, mobile) {
+  const n = points.length;
+  const cum = [0];
+  for (let i = 1; i < n; i += 1) cum.push(cum[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z));
+  const L = cum[n - 1];
+  const facade = windowTexture(spec.style, night); facade.wrapS = facade.wrapT = THREE.RepeatWrapping;
+  const mat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.85, emissive: night ? "#ffffff" : "#000000", emissiveMap: night ? facade : null, emissiveIntensity: night ? 0.9 : 0 });
+  const stone = new THREE.MeshStandardMaterial({ color: "#c8a878", roughness: 0.95 });
+  const blocks = []; const wall = [];
+  const step = mobile ? 34 : 24;
+  const frame = (i) => {
+    const a = points[(i - 2 + n) % n]; const b = points[(i + 2) % n];
+    const tx = b.x - a.x; const tz = b.z - a.z; const l = Math.hypot(tx, tz) || 1;
+    return { tx: tx / l, tz: tz / l, nx: -tz / l, nz: tx / l };
+  };
+  let i = 0;
+  for (let d = 0; d < L; d += step) {
+    while (i < n - 1 && cum[i] < d) i += 1;
+    if (d < 320 || d > L - 260) continue; // the start straight has the pits and grandstands
+    const f = frame(i); const p = points[i];
+    const inOld = spec.oldWall && d / L > spec.oldWall[0] && d / L < spec.oldWall[1];
+    for (const side of [-1, 1]) {
+      if (inOld && side === 1) {
+        // Old city wall: sandstone with battlements and a tower every so often
+        const off = 22; const x = p.x + f.nx * off * side; const z = p.z + f.nz * off * side;
+        if (distTo(x, z) < 19) continue;
+        const y = groundAt(x, z);
+        const g = new THREE.BoxGeometry(step + 1, 9, 3.2); g.translate(0, 4.5, 0);
+        const parts = [g];
+        for (let k = -step / 2 + 1.5; k < step / 2; k += 3) parts.push(new THREE.BoxGeometry(1.6, 1.6, 3.2).translate(k, 9.8, 0));
+        if (Math.round(d / step) % 4 === 0) parts.push(new THREE.CylinderGeometry(4, 4.6, 14, 10).translate(0, 7, 1.5));
+        const m = THREE.mergeGeometries(parts.map((q) => q.toNonIndexed()));
+        m.rotateY(Math.atan2(f.tx, f.tz) + Math.PI / 2); m.translate(x, y - 0.5, z);
+        wall.push(m);
+        continue;
+      }
+      if (Math.random() < 0.18) continue; // side streets and gaps
+      const w = step * (0.75 + Math.random() * 0.2); const depth = 14 + Math.random() * 10;
+      const off = 27 + depth / 2 + Math.random() * 6;
+      const x = p.x + f.nx * off * side; const z = p.z + f.nz * off * side;
+      if (distTo(x, z) < off - 2 || distTo(x + f.nx * side * -depth / 2, z + f.nz * side * -depth / 2) < 22) continue;
+      const h = spec.min + Math.pow(Math.random(), 1.4) * (spec.max - spec.min);
+      const g = new THREE.BoxGeometry(w, h, depth);
+      const uv = g.attributes.uv; const nrm = g.attributes.normal;
+      for (let k = 0; k < uv.count; k += 1) {
+        const top = Math.abs(nrm.getY(k)) > 0.5; const s2 = Math.abs(nrm.getX(k)) > 0.5 ? w : depth;
+        uv.setXY(k, top ? 0 : uv.getX(k) * s2 / 26, top ? 0 : uv.getY(k) * h / 52);
+      }
+      // Sandstone, cream, white and the odd grey glass block, so the street isn't one colour
+      const tint = TINTS[Math.floor(Math.random() * TINTS.length)];
+      const cols = new Float32Array(g.attributes.position.count * 3);
+      for (let k = 0; k < cols.length; k += 3) { cols[k] = tint[0]; cols[k + 1] = tint[1]; cols[k + 2] = tint[2]; }
+      g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+      g.rotateY(Math.atan2(f.tx, f.tz) + Math.PI / 2);
+      g.translate(x, groundAt(x, z) + h / 2 - 1, z);
+      blocks.push(g);
+    }
+  }
+  const group = new THREE.Group();
+  if (blocks.length) { const m = new THREE.Mesh(THREE.mergeGeometries(blocks), mat); m.castShadow = !mobile; m.receiveShadow = true; group.add(m); }
+  if (wall.length) { const m = new THREE.Mesh(THREE.mergeGeometries(wall), stone); m.castShadow = !mobile; m.receiveShadow = true; group.add(m); }
+  return group;
+}
 
 function buildSkyline(spec, center, radius, groundY, distTo, night, mobile, floors) {
   const count = Math.round(spec.count * (mobile ? 0.5 : 1));
@@ -584,6 +651,7 @@ export function applyTheme(theme, ctx) {
     c.copy(pal[0]).lerp(pal[1], n1 * 0.8);
     if (n2 > 0.8) c.lerp(pal[2], (n2 - 0.8) * 3);
     if (theme.ground === "urban" && distTo(x, z) > 110) c.lerp(new THREE.Color("#3e4248"), 0.5);
+    if (theme.street && distTo(x, z) > 14) c.set(distTo(x, z) < 60 ? "#8a8478" : "#6e6a62"); // paved city streets
     col.setXYZ(i, c.r, c.g, c.b);
     if (theme.ground === "desert" || theme.ground === "urban") {
       const d = distTo(x, z);
@@ -679,6 +747,9 @@ export function applyTheme(theme, ctx) {
     });
     ctx.trees.userData.syncTrunks?.();
   }
+
+  // A street circuit: buildings line the track and, at Baku, the old city wall
+  if (theme.street) scene.add(buildStreetBlocks(points, theme.street, groundAt, distTo, night, mobile));
 
   // Skyline, landmarks and floodlights
   if (theme.skyline) scene.add(buildSkyline(theme.skyline, center, radius, groundY, distTo, night, mobile, ctx.cityFloors));

@@ -476,7 +476,7 @@ function broadShape(smooth) {
   return full;
 }
 
-export function buildTrees(points, heightAt, count, { classic = false, smooth = false } = {}) {
+export function buildTrees(points, heightAt, count, { classic = false, smooth = false, light = false } = {}) {
   const group = new THREE.Group();
   let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
   for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
@@ -490,7 +490,7 @@ export function buildTrees(points, heightAt, count, { classic = false, smooth = 
     new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), leaf, count),
   ] : [
     new THREE.InstancedMesh(pineShape(), leaf, count),
-    new THREE.InstancedMesh(broadShape(smooth), leaf, count),
+    new THREE.InstancedMesh(light ? broadShape(smooth).userData.simple : broadShape(smooth), leaf, count),
   ];
   const bark = new THREE.MeshStandardMaterial({ color: "#4d3520", roughness: 1 });
   const trunkGeo = new THREE.CylinderGeometry(0.3, 0.55, 4, 7);
@@ -530,7 +530,7 @@ export function buildTrees(points, heightAt, count, { classic = false, smooth = 
     placedOf[kind] += 1;
     placed += 1;
   }
-  crowns.forEach((c, i) => { c.count = placedOf[i]; c.castShadow = true; c.receiveShadow = !classic; if (c.instanceColor) c.instanceColor.needsUpdate = true; });
+  crowns.forEach((c, i) => { c.count = placedOf[i]; c.castShadow = !light; c.receiveShadow = !classic; if (c.instanceColor) c.instanceColor.needsUpdate = true; });
   trunks.forEach((t, i) => { t.count = placedOf[i]; });
   // Children: [pine crowns, broadleaf crowns, pine trunks, broadleaf trunks]
   group.add(...crowns, ...trunks);

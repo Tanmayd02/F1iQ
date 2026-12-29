@@ -175,7 +175,7 @@ function grandstand(length, rows, crowd, mats) {
 }
 
 /** Adds trackside details to the track group. */
-export function decorate(group, points, corners, { mobile }) {
+export function decorate(group, points, corners, { mobile, lean = false }) {
   const f = frames(points);
   const n = f.length;
   const cumulative = [0];
@@ -256,7 +256,7 @@ export function decorate(group, points, corners, { mobile }) {
     }
   }
   const stack = mobile ? 2 : 3;
-  const tyres = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.33, 0.33, 0.26, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9 }), tyreSlots.length * stack);
+  const tyres = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.33, 0.33, 0.26, lean ? 8 : 10), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9 }), tyreSlots.length * stack);
   const m = new THREE.Matrix4(); const color = new THREE.Color();
   const belts = ["#e10600", "#f4f4f4", "#1e5bc6", "#f4f4f4"];
   let ti = 0;
@@ -269,7 +269,8 @@ export function decorate(group, points, corners, { mobile }) {
       ti += 1;
     }
   });
-  tyres.castShadow = true;
+  // Thousands of tyres: drawing them into the shadow map cost more than the cars, so they only receive shadows
+  tyres.castShadow = !lean;
   tyres.receiveShadow = true;
   group.add(tyres);
 

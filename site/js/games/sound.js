@@ -65,9 +65,11 @@ export function createRaceAudio() {
       return ctx.createPeriodicWave(re, im);
     })();
     const exhaust = ctx.createOscillator(); exhaust.setPeriodicWave(exhaustWave);
-    const exhaust2 = ctx.createOscillator(); exhaust2.setPeriodicWave(exhaustWave); exhaust2.detune.value = 9; // second bank, slightly out of step
-    const g1 = ctx.createGain(); g1.gain.value = 0.42;
-    const g2 = ctx.createGain(); g2.gain.value = 0.3;
+    // The second bank runs at the same pitch, one octave down and quieter: it thickens the note
+    // without the beating "two engines at once" sound a detuned copy made
+    const exhaust2 = ctx.createOscillator(); exhaust2.setPeriodicWave(exhaustWave);
+    const g1 = ctx.createGain(); g1.gain.value = 0.5;
+    const g2 = ctx.createGain(); g2.gain.value = 0.16;
     exhaust.connect(g1); exhaust2.connect(g2);
     // Combustion grit: noise gated by a pulse at the firing rate
     const gritSrc = loopNoise(ctx, noise);
@@ -85,7 +87,7 @@ export function createRaceAudio() {
     engineGain.connect(master);
     // Small, fast wobble in the revs: real engines are never perfectly steady
     const wobble = ctx.createOscillator(); wobble.frequency.value = 7.3;
-    const wobbleDepth = ctx.createGain(); wobbleDepth.gain.value = 6; // cents
+    const wobbleDepth = ctx.createGain(); wobbleDepth.gain.value = 2.5; // cents
     wobble.connect(wobbleDepth); wobbleDepth.connect(exhaust.detune); wobbleDepth.connect(exhaust2.detune);
     // Intake roar
     const intakeSrc = loopNoise(ctx, noise);
@@ -123,7 +125,7 @@ export function createRaceAudio() {
 
     // Other cars: one engine voice for the nearest rival, louder as it gets closer
     const rivalOsc = ctx.createOscillator(); rivalOsc.setPeriodicWave(exhaustWave);
-    const rivalTone = ctx.createBiquadFilter(); rivalTone.type = "lowpass"; rivalTone.frequency.value = 900;
+    const rivalTone = ctx.createBiquadFilter(); rivalTone.type = "lowpass"; rivalTone.frequency.value = 650;
     const rivalGain = ctx.createGain(); rivalGain.gain.value = 0;
     const rivalPan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     rivalOsc.connect(rivalTone); rivalTone.connect(rivalGain);
@@ -161,24 +163,24 @@ export function createRaceAudio() {
       const rpm = s.running ? s.rpm : 4200 + s.throttle * 6000;
       const firing = (rpm / 60) * 3; // a V6 fires 3 times per revolution
       set(n.osc1.frequency, firing / 2, 0.02); // the exhaust wave's fundamental is half the firing rate
-      set(n.osc2.frequency, firing / 2, 0.02);
+      set(n.osc2.frequency, firing / 4, 0.02);
       set(n.osc3.frequency, firing, 0.02); // pulses that gate the combustion grit
       const on = shiftCut > 0 ? 0 : s.throttle;
       // Open throttle: bright and loud. Off throttle: darker, quieter, a burble.
       set(n.tone.frequency, 900 + on * 3800 + rpm * 0.15, 0.04);
       const load = shiftCut > 0 ? 0.1 : 0.2 + on * 0.5;
       set(n.engineGain.gain, load, shiftCut > 0 ? 0.004 : 0.03);
-      set(n.gritGain.gain, 0.08 + on * 0.22, 0.05);
+      set(n.gritGain.gain, 0.025 + on * 0.14, 0.05);
       set(n.intakeGain.gain, on * 0.05 * Math.min(1, rpm / 9000), 0.06);
       set(n.intakeBand.frequency, 500 + rpm * 0.09, 0.05);
       set(n.whine.frequency, rpm * 0.42, 0.03);
-      set(n.whineGain.gain, Math.min(1, s.speed / 80) * 0.012, 0.1);
+      set(n.whineGain.gain, Math.min(1, s.speed / 80) * 0.006, 0.1);
       // Lifting off at high revs: the odd pop from the exhaust
       if (s.running && s.throttle < 0.1 && lastThrottle > 0.6 && rpm > 9000) pops = 4 + Math.floor(Math.random() * 4);
       lastThrottle = s.throttle;
       if (pops > 0 && Math.random() < 0.35) { pops -= 1; this.pop(); }
       set(n.turbo.frequency, 2200 + rpm * 0.35, 0.1);
-      set(n.turboGain.gain, s.throttle * 0.018 * Math.min(1, rpm / 11000), 0.15);
+      set(n.turboGain.gain, s.throttle * 0.008 * Math.min(1, rpm / 11000), 0.15);
       set(n.squealGain.gain, s.slip > 0.15 && s.speed > 6 ? Math.min(0.22, s.slip * 0.3) : 0, 0.05);
       set(n.squealBand.frequency, 1300 + s.slip * 700, 0.1);
       const v = Math.min(1, s.speed / 90);
@@ -188,8 +190,8 @@ export function createRaceAudio() {
       set(n.rumbleGain.gain, s.speed > 3 ? rough * Math.min(1, s.speed / 30) : 0, 0.03);
       if (s.rival) {
         const near = Math.max(0, 1 - s.rival.dist / 60);
-        set(n.rivalGain.gain, near * near * 0.16, 0.08);
-        set(n.rivalOsc.frequency, ((9000 + s.rival.speed * 40) / 60) * 3, 0.1);
+        set(n.rivalGain.gain, near * near * 0.08, 0.12);
+        set(n.rivalOsc.frequency, ((8800 + s.rival.speed * 38) / 60) * 1.5, 0.15);
         if (n.rivalPan) set(n.rivalPan.pan, Math.max(-1, Math.min(1, s.rival.pan)), 0.08);
       } else set(n.rivalGain.gain, 0, 0.2);
     },

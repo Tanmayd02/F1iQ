@@ -154,6 +154,7 @@ export function assistBrake(car, track, gripMul = 1) {
  * Advance the car. input: { throttle, brake, steer (-1 left .. 1 right), assist }.
  * Returns events: "wall", "lap".
  */
+const REVERSE_TOP = 6; const REVERSE_ACCEL = 4; // m/s, m/s²
 export function stepCar(car, input, track, dt) {
   const events = [];
   // Steering: less lock at speed, smoothed like a real rack
@@ -161,7 +162,7 @@ export function stepCar(car, input, track, dt) {
   // can give, so a held steering button turns hard without spinning into a skid.
   const gm = input.gripMul || 1;
   const gripSteer = car.v > 25 ? Math.atan((gripAt(car.v, car.surface) * gm * 1.2 * WHEELBASE) / (car.v * car.v)) : 1;
-  const maxSteer = Math.min(0.6 / (1 + car.v / 22), gripSteer);
+  const maxSteer = Math.min(0.6 / (1 + Math.abs(car.v) / 22), gripSteer);
   let wanted = -(input.steer || 0) * maxSteer;
   if (input.assist) {
     // Gentle help: steer towards the track direction when the player isn't steering
@@ -179,17 +180,27 @@ export function stepCar(car, input, track, dt) {
   // DRS and slipstream cut drag: input.dragCut is the share of drag removed (0..0.5)
   if (pedals.throttle && !pedals.brake && input.dragCut) a += DRAG * car.v * car.v * Math.min(0.5, input.dragCut);
   if (car.surface === "grass") a -= 4 + 0.003 * car.v * car.v;
-  car.v = Math.max(0, car.v + a * dt);
+  // Reverse: hold the brake at a standstill and the car backs up slowly (players only)
+  if (!input.bot && pedals.brake && !pedals.throttle && car.v <= 0.3) car.revT = (car.revT || 0) + dt;
+  else if (!pedals.brake) car.revT = 0;
+  if (!input.bot && car.v < 0) {
+    // Rolling backwards: gas or brake bring it back to a stop, holding the brake keeps reversing
+    if (pedals.throttle) car.v = Math.min(0, car.v + 10 * dt);
+    else if (pedals.brake) car.v = Math.max(-REVERSE_TOP, car.v - REVERSE_ACCEL * dt);
+    else car.v = Math.min(0, car.v + 3 * dt);
+    if (pedals.throttle && car.v === 0) car.v = Math.max(0, a * dt);
+  } else if (!input.bot && car.revT > 0.35) car.v = Math.max(-REVERSE_TOP, car.v - REVERSE_ACCEL * dt);
+  else car.v = Math.max(0, car.v + a * dt);
 
   // Lateral: yaw rate from steering, capped by grip (understeer beyond it)
   const grip = gripAt(car.v, car.surface) * gm;
   let yawRate = car.v * Math.tan(car.steer) / WHEELBASE;
   const latAccel = Math.abs(yawRate * car.v);
   car.slip = 0;
-  if (latAccel > grip && car.v > 1) {
+  if (latAccel > grip && Math.abs(car.v) > 1) {
     car.slip = Math.min(1, (latAccel - grip) / grip);
-    yawRate = Math.sign(yawRate) * grip / car.v;
-    car.v = Math.max(0, car.v - car.slip * 18 * dt); // scrubbing speed
+    yawRate = Math.sign(yawRate) * grip / Math.abs(car.v);
+    car.v = car.v < 0 ? Math.min(0, car.v + car.slip * 18 * dt) : Math.max(0, car.v - car.slip * 18 * dt); // scrubbing speed
   }
   car.yawRate = yawRate;
   car.heading += yawRate * dt;
