@@ -686,6 +686,11 @@ body.no-scroll { overflow: hidden; }
 .d-aero span { font: 800 .72rem/1 system-ui, sans-serif; letter-spacing: .08em; padding: 5px 9px; border-radius: 6px; background: rgba(15, 15, 14, .7); color: rgba(255, 255, 255, .3); border: 1px solid rgba(255, 255, 255, .12); }
 .d-drs.ready { color: #2fd17a; border-color: #2fd17a; }
 .d-drs.open { background: #2fd17a; color: #062814; border-color: #2fd17a; }
+.d-mode.on { color: #7cc8ff; border-color: #7cc8ff; }
+.d-aero .d-energy { position: relative; min-width: 74px; overflow: hidden; color: #fff; text-align: center; }
+.d-energy i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #1b6fd1, #39b3ff); opacity: .55; }
+.d-energy b { position: relative; }
+.d-energy.boost i { background: linear-gradient(90deg, #f5a623, #ffd34d); opacity: .8; }
 .d-tow { display: none; }
 .d-tow.on { display: inline-block; color: #8ec5ff; border-color: #8ec5ff; }
 .drive-stage.cinematic .d-aero { opacity: 0; }
@@ -843,3 +848,12 @@ body.no-scroll { overflow: hidden; }
   .champ-grid { grid-template-columns: 1fr 1fr; gap: 10px; } .champ-body b { font-size: 15px; } .car-find input, .car-find select { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .era-chip { transition: none; } }
+
+/* iPad and iPhone: no text magnifier or callout when holding the touch buttons, and keep the
+   timing tower clear of Safari's full-screen close button and the status bar */
+.drive-stage, .drive-stage * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.pedal, .g-pedals, .g-steer { touch-action: none; }
+.stage3d.immersive .d-tower { top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); }
+@media (pointer: coarse) {
+  .drive-stage:fullscreen .d-tower, .drive-stage:-webkit-full-screen .d-tower { top: calc(58px + env(safe-area-inset-top, 0px)); left: calc(14px + env(safe-area-inset-left, 0px)); }
+}

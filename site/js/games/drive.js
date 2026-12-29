@@ -83,7 +83,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         <div class="d-timer"><div class="d-timer-head"><span>LAP</span><b id="lapno">1/${settings.laps}</b></div><b class="d-timer-now" id="laptime">0:00.000</b><div class="d-timer-row"><span>LAST</span><b id="lastlap">–</b></div><div class="d-timer-row best"><span>BEST</span><b id="bestlap">–</b></div></div>
         <canvas class="d-map" id="map" width="240" height="240"></canvas>
         <div class="d-dials"><canvas id="gauge" width="560" height="200"></canvas></div>
-        <div class="d-aero"><span class="d-drs" id="drs">DRS</span><span class="d-tow" id="tow">TOW</span></div>
+        <div class="d-aero">${season >= 2026 ? '<span class="d-mode" id="xmode">STRAIGHT MODE</span><span class="d-drs" id="drs">OVERTAKE</span><span class="d-energy" id="energy"><i id="energybar"></i><b id="energypct">100%</b></span>' : '<span class="d-drs" id="drs">DRS</span>'}<span class="d-tow" id="tow">TOW</span></div>
         <div class="d-tyre" id="tyrebox"><canvas id="tyrecv" width="88" height="88"></canvas><div><b id="tyrename">Medium</b><small id="tyrewear">100%</small><small id="wxline">Dry</small></div></div>
         <div class="d-pit" id="pitbox"><button class="d-pitbtn" id="boxbtn">BOX</button><button class="d-nexttyre" id="nexttyre" title="Tyre for your next stop">M</button></div>
         <div class="d-rain" id="rainfx"></div>
@@ -95,7 +95,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           <button class="pedal steer" id="right" aria-label="Steer right">▶</button>
         </div>
         <div class="g-pedals">
-          <button class="pedal drs" id="drsbtn">DRS</button>
+          <button class="pedal drs" id="drsbtn">${season >= 2026 ? "BOOST" : "DRS"}</button>
           <button class="pedal brake" id="brake">BRAKE</button>
           <button class="pedal throttle" id="throttle">GAS</button>
         </div>
@@ -112,9 +112,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       </div>
       <div id="garage"></div>
       <p class="muted small">On computers the cars are models by <a href="https://sketchfab.com/Tyler_Dave" target="_blank" rel="noopener">Dave Love</a> (Ferrari, Haas, Cadillac and the 2010 cars), <a href="https://sketchfab.com/sohyalebret" target="_blank" rel="noopener">kevin</a> (Audi) and <a href="https://sketchfab.com/abuhossain844" target="_blank" rel="noopener">Abu Saif</a> (Red Bull, Aston Martin; painted here, and repainted for teams without a model), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified for the game.</p>
-      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green, and tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS), and on a phone you can steer by tilting it (Settings). To race your friends, pick <b>Race friends online</b> and send them the link or the race code. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
+      <p class="note">Your rivals drive their real qualifying laps, at the pace you pick. Hold <b>↑</b> or <b>W</b> (or Gas) to accelerate, <b>↓</b>, <b>S</b> or <b>Space</b> (or Brake) to brake, and steer with <b>←</b> <b>→</b> or the arrow buttons. Hold Brake when stopped to reverse. In 2025 races, press <b>E</b> (or the DRS button) on a straight to open the rear wing when DRS shows green. In 2026 races there is no DRS: wings open into straight mode by themselves, and <b>E</b> (or Boost) spends battery energy; within a second of the car ahead you get overtake mode with extra energy. Tuck in behind a car for a tow. Tyres wear out and the rain comes and goes: press <b>BOX</b> (or <b>P</b>) to pit at the end of the lap, and tap the tyre next to it (or <b>T</b>) to pick what goes on. A game controller works too (right trigger gas, left trigger brake, stick to steer, A for DRS or Boost), and on a phone you can steer by tilting it (Settings). To race your friends, pick <b>Race friends online</b> and send them the link or the race code. With driving aids on, the car brakes for corners and keeps itself straight when you let go of the steering.</p>
     </div>`;
   const stage = target.querySelector("#stage");
+  // No text selection, magnifier or long-press menu while holding the touch buttons
+  ["selectstart", "contextmenu"].forEach((ev) => stage.addEventListener(ev, (e) => e.preventDefault()));
   stage.classList.toggle("quali-mode", quali);
   // Touch buttons only on touch screens; keyboard and controllers elsewhere
   const touchScreen = matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints || 0) > 0;
@@ -219,12 +221,14 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   };
   // Shows the detailed model only on the rivals nearest the camera
   let lodAt = 0;
+  // How many rivals get the detailed car: lowered further if the frame rate drops
+  let lodMost = mobile ? 2 : settings.gfx === "ultra" ? 8 : 6;
   const lodCam = new THREE.Vector3();
   const updateLods = (now) => {
     if (now - lodAt < 250) return;
     lodAt = now;
     camera.getWorldPosition(lodCam);
-    const range = mobile ? 45 : 90, most = mobile ? 3 : 8;
+    const range = mobile ? 40 : 90, most = lodMost;
     const list = carObjects.filter((m) => m.userData.lod).map((m) => ({ m, d: m.position.distanceTo(lodCam) })).sort((a, b) => a.d - b.d);
     list.forEach(({ m, d }, i) => {
       const close = (d < (m.userData.lod.close ? range * 1.15 : range)) && i < most;
@@ -236,10 +240,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     });
   };
   const ultra = !!theme && !mobile && settings.gfx !== "high";
-  const trees = buildTrees(points, terrain.heightAt, Math.round((mobile ? 550 : ultra ? 3600 : 1800) * Math.min(2.2, Math.max(1, theme?.treeMul || 1))), { classic: !theme });
+  const trees = buildTrees(points, terrain.heightAt, Math.round((mobile ? 550 : ultra ? 3600 : 1800) * Math.min(2.2, Math.max(1, theme?.treeMul || 1))), { classic: !theme, light: !!theme && !ultra });
   scene.add(trees);
   await progressTo(62, "Filling the grandstands");
-  decorate(trackGroup, points, track3d.corners, { mobile });
+  decorate(trackGroup, points, track3d.corners, { mobile, lean: !!theme });
   const center = new THREE.Vector3();
   points.forEach((q) => center.add(q)); center.divideScalar(points.length);
   let radius = 0;
@@ -264,8 +268,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // Sun glare
   const flare = new THREE.Lensflare();
   flare.addElement(new THREE.LensflareElement(softTexture(1, 128), 420, 0, new THREE.Color(1, 0.97, 0.9)));
-  const ring = softTexture(0.35);
-  [[60, 0.4], [90, 0.6], [140, 0.75], [70, 0.95]].forEach(([size, dist]) => flare.addElement(new THREE.LensflareElement(ring, size, dist, new THREE.Color(0.7, 0.85, 1))));
+  // No ghost rings: on the road they looked like white or blue spots
   flare.position.copy(center).addScaledVector(sunDirection, 5000);
   scene.add(flare);
   // This circuit's own look (Monaco keeps the original scene)
@@ -291,7 +294,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     if (fps >= (mobile ? 42 : 52)) return;
     if (pipeline && !pipelineLight) { pipeline.lighter(); pipelineLight = true; say("Graphics eased for smoothness"); return; }
     const ratio = renderer.getPixelRatio();
-    if (ratio > 1.05) { renderer.setPixelRatio(Math.max(1, ratio * 0.85)); resize(); }
+    if (ratio > 1.05) { renderer.setPixelRatio(Math.max(1, ratio * 0.85)); resize(); return; }
+    if (lodMost > 1) { lodMost -= 1; lodAt = 0; }
   };
 
   // Tyre smoke and dust
@@ -409,6 +413,28 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const oldPits = trackGroup.children.filter((c) => c.userData.pitBuilding);
   let pitSide = -1; const garageAlong = {};
   let pitLaneAt = () => pitSide * 11.0; // the pit lane's centre at a distance from the line
+  let pitWallSpan = null; const PIT_WALL = 7.6; const HALF_CAR = 1.0;
+  // The pit wall is solid: a car stays on the side it is on (track or pit lane) along the wall
+  const pitWallBlock = (car) => {
+    if (!pitWallSpan) return;
+    const d = car.along > road.length / 2 ? car.along - road.length : car.along;
+    const at = road.locate(car.x, car.z, car.hint);
+    const off = at.offset * pitSide;
+    if (d < pitWallSpan[0] || d > pitWallSpan[1]) { car.laneSide = off > PIT_WALL ? "lane" : "track"; return; }
+    if (!car.laneSide) car.laneSide = off > PIT_WALL ? "lane" : "track";
+    let keep = null;
+    if (car.laneSide === "track" && off > PIT_WALL - HALF_CAR) keep = PIT_WALL - HALF_CAR - 0.05;
+    if (car.laneSide === "lane" && off < PIT_WALL + HALF_CAR) keep = PIT_WALL + HALF_CAR + 0.05;
+    if (keep == null) return;
+    const q = road.posAt(at.along, keep * pitSide);
+    car.x = q.x; car.z = q.z;
+    // Scrape along the wall: turn the nose back along it and lose some speed
+    let diff = q.heading - car.heading; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    if (Math.abs(diff) < Math.PI / 2) car.heading += diff * 0.5;
+    const hit = Math.abs(Math.sin(diff)) * Math.abs(car.v);
+    car.v *= hit > 6 ? 0.55 : 0.97;
+    if (hit > 6 && performance.now() - lastMsg > 1500) { say("Into the pit wall!"); shake = 0.5; audio?.thud(0.8); }
+  };
   if (oldPits.length) {
     const o = road.locate(oldPits[0].position.x, oldPits[0].position.z);
     if (Math.abs(o.along) < 400 || Math.abs(o.along - road.length) < 400) pitSide = Math.sign(o.offset) || -1;
@@ -487,6 +513,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const g = new THREE.BoxGeometry(0.45, 1.05, 4.05).rotateY(q.heading); g.translate(q.x, q.y + 0.55, q.z);
       wallParts.push(g);
     }
+    pitWallSpan = [-140, 130];
     const pitWall = new THREE.Mesh(THREE.mergeGeometries(wallParts), wallMat);
     pitWall.castShadow = true; pitWall.receiveShadow = true; scene.add(pitWall);
     // Team garages: one box per team, in team colours, then hospitality glass above
@@ -538,7 +565,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     });
   }
 
-  // Pit crews: a dozen people in team colours who run out and change the tyres
+  // Pit crews: people in team colours who run out and change the tyres
   // while a car is stopped at its garage.
   const crewPool = [];
   const crewMats = new Map();
@@ -550,38 +577,46 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const helmetMat = new THREE.MeshStandardMaterial({ color: "#f2f2f2", roughness: 0.3, metalness: 0.1 });
   const toolMat = new THREE.MeshStandardMaterial({ color: "#2a2d33", metalness: 0.6, roughness: 0.35 });
   const tyreMat = new THREE.MeshStandardMaterial({ color: "#141414", roughness: 0.85 });
+  const visorMat = new THREE.MeshStandardMaterial({ color: "#101418", roughness: 0.15, metalness: 0.6 });
+  // Shared shapes: one set of geometry for every crew member
+  const shapes = {
+    leg: new THREE.CapsuleGeometry(0.075, 0.62, 4, 8).translate(0, 0.38, 0),
+    torso: new THREE.CapsuleGeometry(0.17, 0.36, 4, 10).translate(0, 0.3, 0),
+    arm: new THREE.CapsuleGeometry(0.055, 0.42, 4, 8).translate(0, -0.24, 0),
+    head: new THREE.SphereGeometry(0.135, 14, 10),
+    visor: new THREE.SphereGeometry(0.138, 14, 6, -0.9, 1.8, 1.25, 0.55),
+  };
   const person = (mat) => {
     const p = new THREE.Group();
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.8, 0.24).translate(0, 0.4, 0), darkSuit);
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.28).translate(0, 0.31, 0), mat);
-    torso.position.y = 0.8;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), helmetMat);
-    head.position.y = 0.62; torso.add(head);
-    const arms = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.12), mat);
-    arms.position.set(0, 0.45, 0.18); torso.add(arms);
+    const legs = new THREE.Group();
+    for (const x of [-0.1, 0.1]) { const l = new THREE.Mesh(shapes.leg, darkSuit); l.position.x = x; legs.add(l); }
+    const torso = new THREE.Group(); torso.position.y = 0.8;
+    const body = new THREE.Mesh(shapes.torso, mat); body.userData.paint = true; torso.add(body);
+    const head = new THREE.Mesh(shapes.head, helmetMat); head.position.y = 0.78; torso.add(head);
+    const visor = new THREE.Mesh(shapes.visor, visorMat); visor.position.y = 0.78; torso.add(visor);
+    // Arms reach forward to the wheel
+    for (const x of [-0.22, 0.22]) { const arm = new THREE.Mesh(shapes.arm, mat); arm.userData.paint = true; arm.position.set(x, 0.58, 0.02); arm.rotation.x = -1.1; torso.add(arm); }
     p.add(legs, torso);
-    [legs, torso, head, arms].forEach((m) => { m.castShadow = true; });
+    p.traverse((m) => { if (m.isMesh) m.castShadow = true; });
     p.userData = { torso, legs };
     return p;
   };
+  // A real stop has about twenty people; six read better on screen and cost far less to draw:
+  // a wheel-gun operator at each corner and a jack at each end.
   const makeCrew = () => {
     const g = new THREE.Group(); g.visible = false;
     const members = [];
     const add = (x, z, face, role) => {
       const p = person(darkSuit); p.position.set(x, 0, z); p.rotation.y = face; g.add(p);
       members.push({ p, role, x, z });
-      if (role === "gun") { const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.5, 8).rotateZ(Math.PI / 2), toolMat); gun.position.set(0, 0.45, 0.35); p.userData.torso.add(gun); }
-      if (role === "tyre") { const t = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.11, 8, 16), tyreMat); t.position.set(0, 0.35, 0.42); p.userData.torso.add(t); p.userData.tyre = t; }
+      if (role === "gun") { const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.42, 8).rotateX(Math.PI / 2), toolMat); gun.position.set(0, 0.32, 0.42); p.userData.torso.add(gun); }
       return p;
     };
     for (const [wx, wz] of [[0.86, 1.78], [-0.86, 1.78], [0.84, -1.6], [-0.84, -1.6]]) {
       const side = Math.sign(wx);
-      add(wx + side * 0.75, wz, -side * Math.PI / 2, "gun");
-      add(wx + side * 1.25, wz + 0.75, -side * Math.PI / 2 + side * 0.4, "tyre");
-      add(wx + side * 1.25, wz - 0.75, -side * Math.PI / 2 - side * 0.4, "tyre");
+      add(wx + side * 0.8, wz, -side * Math.PI / 2, "gun");
     }
-    add(0, 3.7, Math.PI, "jack"); add(0, -3.3, 0, "jack");
-    add(2.6, 4.2, Math.PI * 0.8, "lolli");
+    add(0, 3.6, Math.PI, "jack"); add(0, -3.2, 0, "jack");
     g.userData.members = members;
     scene.add(g);
     return g;
@@ -598,7 +633,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       const mat = crewMat(s.color);
       g.userData.members.forEach((m, k) => {
         const torso = m.p.userData.torso;
-        if (torso.material !== mat) { torso.material = mat; torso.children.forEach((c) => { if (c.geometry.type === "BoxGeometry") c.material = mat; }); }
+        if (m.p.userData.mat !== mat) { m.p.userData.mat = mat; torso.children.forEach((c) => { if (c.userData.paint) c.material = mat; }); }
         // Run in from a step away during the first moment, then work
         const arrive = Math.min(1, s.t / 0.35);
         const out = Math.sign(m.x || 1) * (1 - arrive) * 1.5;
@@ -607,7 +642,6 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         m.p.userData.legs.scale.y = 1 - crouch;
         torso.position.y = 0.8 * (1 - crouch) + Math.sin(time * 22 + k) * 0.02;
         torso.rotation.x = crouch * 0.9;
-        if (m.p.userData.tyre) m.p.userData.tyre.visible = m.z > m.p.position.z ? s.t < 1.0 : s.t > 0.9; // old tyre off, new tyre on
       });
     });
   };
@@ -672,6 +706,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   // within a second of the car ahead where the zone starts; in qualifying always.
   const zones = drsZones(road);
   let drsZone = null; let drsEligible = false; let drsOpen = false; let drsWanted = false; let tow = 0;
+  // 2026 rules: no DRS. Every car runs low-drag "straight mode" wings on the straights each lap,
+  // and the battery is the weapon: harvest under braking, deploy with Boost. Within a second of
+  // the car ahead at the start of a straight you get Overtake mode: extra energy and a stronger boost.
+  const era26 = season >= 2026;
+  let battery = 1; let boostOn = false; let overtake = false; let straightMode = false;
   const audio = createRaceAudio();
   let tiltSteer = null; let pad = null; let padPrev = {};
   let lightsShown = 0;
@@ -700,6 +739,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     tyrename: target.querySelector("#tyrename"), tyrewear: target.querySelector("#tyrewear"), wxline: target.querySelector("#wxline"),
     nexttyre: target.querySelector("#nexttyre"), boxbtn: target.querySelector("#boxbtn"), rainfx: target.querySelector("#rainfx"),
     drs: target.querySelector("#drs"), tow: target.querySelector("#tow"), drsbtn: target.querySelector("#drsbtn"),
+    xmode: target.querySelector("#xmode"), energy: target.querySelector("#energy"), energybar: target.querySelector("#energybar"), energypct: target.querySelector("#energypct"),
   };
   const say = (text) => { els.msg.textContent = text; els.msg.classList.add("show"); lastMsg = performance.now(); };
 
@@ -787,6 +827,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     if (quali) { rivals[0].d = 0; rivals[0].ghostT = laps[settings.ghost].t.map((t) => t - laps[settings.ghost].t[0]); }
     phase = "ready"; raceT = 0; finishOrder = []; lapTimes.length = 0; bestLap = null; lastLap = null; flyingFrom = null;
     drsZone = null; drsEligible = false; drsOpen = false; drsWanted = false; tow = 0; lightsShown = 0;
+    battery = 1; boostOn = false; overtake = false; straightMode = false;
     player.startPos = playerSlot + 1;
     audio?.idle();
     els.bestlap.textContent = quali && best(ghostKey()) ? lapTime(best(ghostKey()).value) : "–"; els.lastlap.textContent = "–";
@@ -896,7 +937,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
             ${option("s-level", "Rivals", Object.keys(PACE).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), settings.level)}
             ${option("s-grid", "Start", [["back", "From the back"], ["middle", "Mid-field"], ["pole", "Pole position"]], settings.grid)}
             ${option("s-cars", "Cars", [...(net ? [[0, "Just the players"]] : []), ...[6, 10, 20].map((n) => [n, String(n)])], net ? settings.onlineCars : settings.cars)}`}`}
-            ${option("s-assist", "Driving aids", [["1", "On (brakes for corners, opens DRS)"], ["0", "Off"]], settings.assist ? "1" : "0")}
+            ${option("s-assist", "Driving aids", [["1", season >= 2026 ? "On (brakes for corners, uses Boost)" : "On (brakes for corners, opens DRS)"], ["0", "Off"]], settings.assist ? "1" : "0")}
             ${mobile ? option("s-steer", "Steering", [["buttons", "Arrow buttons"], ["tilt", "Tilt the phone"]], settings.steering) : option("s-gfx", "Graphics", [["ultra", "Ultra (3D grass, shading, glow)"], ["high", "High (faster)"]], settings.gfx || "high")}
             ${!mobile && theme ? option("s-era", "Car models", [["2026", "2026 cars"], ["2010", "2010 cars (classic)"]], settings.era || "2026") : ""}
           </div>
@@ -914,7 +955,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           ${quali ? "" : '<button class="d-menu-btn" data-view="online">Race friends online</button>'}
           <button class="d-menu-btn" data-view="circuits">Choose a circuit</button>
           <button class="d-menu-btn" data-view="settings">Settings</button>
-          <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : (quali ? "↑ gas · ↓ brake · ← → steer · E DRS · Enter to start" : "↑ gas · ↓ brake · ← → steer · E DRS · P box · T pick tyre · Enter to start")}</p>
+          <p class="d-menu-hint">${mobile ? "Turn your phone sideways and tap ⛶ for full screen." : (quali ? `↑ gas · ↓ brake · ← → steer · E ${season >= 2026 ? "boost" : "DRS"} · Enter to start` : `↑ gas · ↓ brake (hold to reverse) · ← → steer · E ${season >= 2026 ? "boost" : "DRS"} · P box · T pick tyre · Enter to start`)}</p>
         </div>`;
     }
     els.overlay.innerHTML = html;
@@ -1261,7 +1302,10 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
 
   // ------------------------------------------------------------ controls
   const keys = { ArrowUp: "throttle", KeyW: "throttle", ArrowDown: "brake", KeyS: "brake", Space: "brake", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
-  const toggleDrs = () => { drsWanted = !drsOpen; };
+  const toggleDrs = () => {
+    if (era26) { boostOn = !boostOn && battery > 0.02; if (boostOn && overtake) say("Overtake mode!"); return; }
+    drsWanted = !drsOpen;
+  };
   const onKey = (down) => (e) => {
     if (e.target?.tagName === "INPUT") return; // typing a name or race code
     if (down && (e.code === "KeyE" || e.code === "ShiftLeft" || e.code === "ShiftRight") && phase === "run") { e.preventDefault(); toggleDrs(); return; }
@@ -1395,7 +1439,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const gauge = els.gauge.getContext("2d");
   const drawGauge = () => {
     const g = gauge;
-    const kmh = player.car.v * 3.6;
+    const kmh = Math.abs(player.car.v) * 3.6;
     const { gear, rpm } = gearFor(kmh);
     const braking = player.car.braking;
     g.clearRect(0, 0, 560, 200);
@@ -1424,7 +1468,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     g.strokeStyle = rpm > 12100 ? "#ff3b3b" : "rgba(255,255,255,.18)"; g.lineWidth = 3; g.stroke();
     g.fillStyle = rpm > 12100 ? "#ff3b3b" : "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
     g.font = "900 82px system-ui, sans-serif";
-    g.fillText(player.car.v < 0.5 && phase !== "run" ? "N" : String(gear), 280, 94);
+    g.fillText(player.car.v < -0.2 ? "R" : player.car.v < 0.5 && phase !== "run" ? "N" : String(gear), 280, 94);
     g.font = "700 14px system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.6)"; g.fillText("GEAR", 280, 146);
   };
   const tyreCtx = target.querySelector("#tyrecv").getContext("2d");
@@ -1465,16 +1509,24 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
 
   // ------------------------------------------------------------ simulation
   const tmpV = new THREE.Vector3();
+  // The road's slope under a car: its wheels sit on the road at both axles, so the
+  // nose no longer digs into a crest or floats over a dip. Returns { y, pitch }.
+  const onRoad = (along) => {
+    const f = road.posAt(along + 1.8); const b = road.posAt(along - 1.6);
+    return { y: (f.y + b.y) / 2, pitch: -Math.atan2(f.y - b.y, 3.4) };
+  };
   const placeAll = (dt) => {
     const pc = player.car;
-    player.model.position.set(pc.x, pc.y + 0.08, pc.z);
+    const ground = onRoad(pc.along);
+    player.model.position.set(pc.x, ground.y + 0.08, pc.z);
     player.model.rotation.order = "YXZ";
     player.model.rotation.y = pc.heading + Math.min(0.08, pc.slip * 0.1) * Math.sign(pc.yawRate);
     // A little roll in corners and pitch under braking and power
     const roll = Math.max(-0.035, Math.min(0.035, (pc.yawRate || 0) * pc.v * 0.0011));
     const pitch = pc.braking && pc.v > 5 ? 0.014 : (input.throttle || pad?.throttle) && phase === "run" && pc.v < 60 ? -0.007 : 0;
     player.model.rotation.z += (roll - player.model.rotation.z) * Math.min(1, dt * 8);
-    player.model.rotation.x += (pitch - player.model.rotation.x) * Math.min(1, dt * 6);
+    player.model.userData.pitch = (player.model.userData.pitch || 0) + (pitch - (player.model.userData.pitch || 0)) * Math.min(1, dt * 6);
+    player.model.rotation.x = player.model.userData.pitch + ground.pitch;
     if (player.model.userData.wheels) player.model.userData.wheels.forEach((w) => { w.rotation.x += (pc.v * dt) / 0.36; });
     for (const r of rivals) {
       let p;
@@ -1482,7 +1534,7 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         // The ghost follows the real driver's own line exactly
         p = rivalPos(r.lap, r.d, 0);
         const w = road.locate(p.x, p.z, r.hint);
-        r.hint = w.index; p.y = w.y;
+        r.hint = w.index; p.y = w.y; p.along = w.along;
       } else {
         // Race cars drive in lanes across the track, so they can never overlap.
         p = road.posAt(rivalProgress(r), r.lane);
@@ -1490,8 +1542,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
         p.heading = Math.atan2(q.x - p.x, q.z - p.z);
         r.off = r.lane;
       }
-      r.model.position.set(p.x, p.y + 0.08, p.z);
+      const g = onRoad(quali ? p.along : rivalProgress(r));
+      r.model.position.set(p.x, g.y + 0.08, p.z);
+      r.model.rotation.order = "YXZ";
       r.model.rotation.y = p.heading;
+      r.model.rotation.x = g.pitch;
       const dist = Math.hypot(p.x - pc.x, p.z - pc.z);
       r.tag.visible = dist > 9 && dist < 140;
       if (r.model.userData.wheels) r.model.userData.wheels.forEach((w) => { w.rotation.x += (r.v * dt) / 0.36; });
@@ -1502,8 +1557,11 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
   const placeRemotes = (dt) => {
     for (const r of remotes) {
       const c = r.car;
-      r.model.position.set(c.x, c.y + 0.08, c.z);
+      const g = onRoad(c.along || 0);
+      r.model.position.set(c.x, g.y + 0.08, c.z);
+      r.model.rotation.order = "YXZ";
       r.model.rotation.y = c.heading;
+      r.model.rotation.x = g.pitch;
       const dist = Math.hypot(c.x - player.car.x, c.z - player.car.z);
       r.tag.visible = dist > 7 && dist < 400;
       if (r.model.userData.wheels) r.model.userData.wheels.forEach((w) => { w.rotation.x += (c.v * dt) / 0.36; });
@@ -1712,7 +1770,18 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
       raceT = net ? Math.max(raceT, (net.now() - goTime) / 1000) : raceT + dt;
       // DRS: check at the start of each zone whether it may open
       const zoneNow = zones.find((z) => inZone(z, pc.along)) || null;
-      if (zoneNow !== drsZone) {
+      if (era26) {
+        if (zoneNow !== drsZone) {
+          drsZone = zoneNow;
+          if (zoneNow && !quali && phase === "run" && pc.lap >= 1) {
+            const me = playerProgress();
+            const gapAhead = Math.min(...others().map((r) => progressOf(r) - me).filter((g) => g > 0), Infinity);
+            overtake = gapAhead / Math.max(pc.v, 20) < 1;
+            if (overtake) { battery = Math.min(1, battery + 0.25); say("Overtake mode ready: press Boost"); }
+          } else if (!zoneNow) overtake = false;
+        }
+        drsEligible = false; drsOpen = false;
+      } else if (zoneNow !== drsZone) {
         drsZone = zoneNow; drsOpen = false; drsWanted = false;
         if (zoneNow) {
           if (quali) drsEligible = true;
@@ -1736,7 +1805,22 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           if (lon > 5 && lon < 40 && lat < 2.6) tow = Math.max(tow, (1 - (lon - 5) / 35) * (1 - lat / 2.6));
         }
       }
-      const dragCut = (drsOpen ? 0.3 : 0) + tow * 0.32;
+      let dragCut = (drsOpen ? 0.3 : 0) + tow * 0.32;
+      if (era26) {
+        const braking = input.brake || pc.braking || !!pad?.brake;
+        const onGas = (input.throttle || !!pad?.throttle) && !braking;
+        straightMode = !!drsZone && !braking && phase === "run";
+        if (straightMode) dragCut += 0.14;
+        if (settings.assist && onGas && drsZone && battery > 0.35 && !player.pit) boostOn = true;
+        if (boostOn && (braking || battery <= 0 || player.pit)) boostOn = false;
+        if (boostOn && onGas) {
+          dragCut += overtake ? 0.3 : 0.18;
+          if (!overtake) battery = Math.max(0, battery - dt * 0.11);
+        }
+        // Harvest: most under braking, a little when lifting off
+        if (braking && pc.v > 8) battery = Math.min(1, battery + dt * 0.09);
+        else if (!onGas && pc.v > 8) battery = Math.min(1, battery + dt * 0.03);
+      }
       // Weather follows the leader's lap; grip from the tyre, its wear and the wetness
       const leadLaps = Math.max(playerProgress(), ...others().map(progressOf)) / road.length;
       wetNow = net && !net.isHost && lastSnap ? lastSnap.wet : wet ? wetAt(wet, Math.max(0, leadLaps)) : 0;
@@ -1771,7 +1855,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           control = { throttle: pc.v < PIT_SPEED - 0.5, brake: pc.v > PIT_SPEED + 1.5, steer: bot.steer, assist: false, gripMul, inPit: true };
         } else control = { throttle: input.throttle || !!pad?.throttle, brake: input.brake || !!pad?.brake, steer: steerValue, assist: settings.assist, dragCut, gripMul };
         const ev = stepCar(pc, control, road, dt / sub);
-        if (!quali && phase === "run") pt.wear += wearFor(pt.compound, pc.v * dt / sub, { slip: pc.slip, wet: wetNow, rate: settings.wear });
+        pitWallBlock(pc);
+        if (!quali && phase === "run") pt.wear += wearFor(pt.compound, Math.abs(pc.v) * dt / sub, { slip: pc.slip, wet: wetNow, rate: settings.wear });
         if (ev.includes("wall")) { say("Into the barrier!"); shake = 0.6; audio?.thud(1); }
         if (ev.includes("lap") && phase === "run" && quali) {
           if (pc.lap === 0 && flyingFrom == null) { flyingFrom = raceT; lapStartT = raceT; say("Flying lap!"); target.querySelector("#lapno").textContent = "FLYING"; }
@@ -1888,14 +1973,24 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
     hudTick -= dt;
     throttleLevel += Math.max(-dt * 5, Math.min(dt * 5, ((input.throttle || pad?.throttle) && !player.car.braking && phase === "run" ? 1 : 0) - throttleLevel));
     if (!quali && hudTick > 0.15) drawTyre();
-    els.drs.className = `d-drs ${drsOpen ? "open" : drsZone && drsEligible ? "ready" : ""}`;
     els.tow.className = `d-tow ${tow > 0.15 && phase === "run" ? "on" : ""}`;
-    els.drsbtn.classList.toggle("ready", !!(drsZone && drsEligible && !drsOpen));
-    els.drsbtn.classList.toggle("down", drsOpen);
+    if (era26) {
+      els.drs.className = `d-drs ${boostOn && overtake ? "open" : overtake ? "ready" : ""}`;
+      els.xmode.className = `d-mode ${straightMode ? "on" : ""}`;
+      els.energybar.style.width = `${Math.round(battery * 100)}%`;
+      if (hudTick > 0.15) els.energypct.textContent = `${Math.round(battery * 100)}%`;
+      els.energy.classList.toggle("boost", boostOn);
+      els.drsbtn.classList.toggle("ready", overtake && !boostOn);
+      els.drsbtn.classList.toggle("down", boostOn);
+    } else {
+      els.drs.className = `d-drs ${drsOpen ? "open" : drsZone && drsEligible ? "ready" : ""}`;
+      els.drsbtn.classList.toggle("ready", !!(drsZone && drsEligible && !drsOpen));
+      els.drsbtn.classList.toggle("down", drsOpen);
+    }
     // Sound
     if (audio) {
       if (phase === "run" || phase === "done" || phase === "lights") {
-        const { gear, rpm } = gearFor(pc.v * 3.6);
+        const { gear, rpm } = gearFor(Math.abs(pc.v) * 3.6);
         let nearest = null; let nd = Infinity;
         for (const r of others()) { const d = r.model.position.distanceTo(pm.position); if (d < nd) { nd = d; nearest = r; } }
         const pan = nearest ? (() => { const rx = nearest.model.position.x - pc.x; const rz = nearest.model.position.z - pc.z; return -(rx * Math.cos(pc.heading) - rz * Math.sin(pc.heading)) / Math.max(8, nd); })() : 0;
@@ -1938,7 +2033,8 @@ export async function renderDrive({ target, args, index, isCurrent, mode = "race
           stops.push({ model: r.model, color: scheme(r.code).base, t: (now - r.pit.since) / 1000 });
         }
       }
-      updateCrews(stops, now / 1000);
+      // Only the stops near the camera get a crew
+      updateCrews(stops.filter((x) => x.model === player.model || x.model.position.distanceTo(camera.position) < 70), now / 1000);
     }
     updateLods(now);
     if (pipeline) {
