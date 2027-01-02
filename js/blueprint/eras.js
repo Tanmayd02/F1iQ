@@ -1,0 +1,248 @@
+// Every big rule change since the championship began in 1950, in our own words.
+// Each rule names the part of the car it is about (see draw.js) and the spot its number points at, in mm.
+// `note` holds what changed inside the era. `src` is a key of SOURCES; rules without one come from `history`.
+// From 2025 the official FIA text is public, so those rules also link to the Rules section.
+
+const wiki = (title) => `https://en.wikipedia.org/wiki/${title}`;
+export const SOURCES = {
+  history: ["Wikipedia: History of Formula One regulations", wiki("History_of_Formula_One_regulations")],
+  s1995: ["Wikipedia: 1995 season", wiki("1995_Formula_One_World_Championship")],
+  t51: ["Wikipedia: Cooper T51", wiki("Cooper_T51")],
+  s2014: ["Wikipedia: 2014 season", wiki("2014_Formula_One_World_Championship")],
+};
+
+const rule = (part, at, title, value, text, more = {}) => ({ part, at, title, value, text, ...more });
+
+export const ERAS = [
+  {
+    id: "1950", from: 1950, to: 1953, name: "Front-engined giants",
+    line: "Huge engines in front, the driver sitting upright behind, and almost no rules.",
+    stats: { engine: "1.5 L supercharged or 4.5 L", weight: "No minimum", power: null },
+    rules: [
+      rule("engine", [500, 700], "Engine", "1.5 L supercharged, or 4.5 L without", "Teams could pick a small engine with a supercharger or a big one without."),
+      rule("body", [1100, 900], "Two years of smaller cars", "2.0 L in 1952 and 1953", "The championship switched to Formula Two rules for two years: 2.0 litres, or 750 cc with a supercharger."),
+      rule("tank", [2800, 700], "Fuel", "Alcohol fuels allowed", "Racing fuels based on alcohol were legal. They were banned from 1958."),
+      rule("driver", [1900, 1290], "Helmet", "Compulsory from 1952", "Before that, drivers could race in a cloth cap. The first helmets gave little protection."),
+      rule("cockpit", [1500, 1010], "Cockpit", "No belts, no roll bar", "Neither was in the rules. The roll bar and seat belt mounting points came in 1961."),
+      rule("tyres", [2500, 80], "Weight", "No minimum", "A car could be as light as the team dared to build it. The first limit came in 1961."),
+    ],
+  },
+  {
+    id: "1954", from: 1954, to: 1960, name: "2.5 litres",
+    line: "New engine limits, and the years when the engine moved behind the driver.",
+    stats: { engine: "2.5 L, or 750 cc supercharged", weight: "No minimum" },
+    rules: [
+      rule("engine", [400, 640], "Engine", "2.5 L, or 750 cc supercharged", "Bigger than the 2.0 litres of the two years before. The supercharged option was so small that it made little sense."),
+      rule("tank", [2450, 620], "Fuel", "Normal petrol from 1958", "Commercial petrol became compulsory and alcohol fuels were banned."),
+      rule("body", [900, 850], "Engine position", "Free", "The rules never said where the engine goes. Cooper put it behind the driver and won the 1959 title. This drawing shows the older layout.", { src: "t51" }),
+      rule("cockpit", [1230, 1020], "Cockpit", "Still no roll bar", "A roll bar, belt mounting points and fire protection for the tank all arrived with the 1961 rules."),
+      rule("tyres", [2280, 80], "Weight", "No minimum", "There was still no lower limit."),
+    ],
+  },
+  {
+    id: "1961", from: 1961, to: 1965, name: "1.5 litres",
+    line: "Tiny engines, cigar-shaped cars and the first real safety rules.",
+    stats: { engine: "1.3 to 1.5 L", weight: "450 kg" },
+    rules: [
+      rule("engine", [1860, 640], "Engine", "1.3 to 1.5 L, no supercharger", "A big cut from 2.5 litres, to slow the cars down."),
+      rule("tyres", [0, 540], "Open wheels", "Compulsory", "The wheels had to be uncovered. That is still the look of a Formula 1 car today."),
+      rule("body", [300, 560], "Minimum weight", "450 kg", "The first weight limit in the championship."),
+      rule("cockpit", [1450, 910], "Roll bar", "Compulsory", "A hoop behind the driver's head. The mounting points for seat belts were standardised too."),
+      rule("tank", [1000, 200], "Fuel tank", "Pump fuel, fire protection", "Tanks, fillers and breathers had to be protected against fire, and only pump fuel was allowed."),
+      rule("suspension", [2311, 180], "Brakes", "Two circuits", "If one half of the brake system failed, the other had to keep working."),
+      rule("gearbox", [2400, 330], "Starter", "On board", "The car had to start its engine by itself."),
+    ],
+  },
+  {
+    id: "1966", from: 1966, to: 1976, name: "3 litres and wings",
+    line: "Engines doubled in size, and cars grew wings.",
+    stats: { engine: "3.0 L, or 1.5 L turbo", weight: "500 to 575 kg" },
+    rules: [
+      rule("engine", [1950, 560], "Engine", "3.0 L, or 1.5 L with a compressor", "Twice the size of before. The smaller option was hardly used until Renault brought a turbo in 1977."),
+      rule("rear-wing", [3130, 880], "Wings", "Fixed, and not too high", "Wings on tall, thin legs kept breaking. The rules then limited their height, banned moving ones and made teams fix them to the body."),
+      rule("airbox", [1500, 1190], "Tall airbox", "Banned in 1976", "The scoop that fed the engine had grown well above the driver's head."),
+      rule("tank", [1250, 420], "Fuel tank", "Safety bladder from 1970", "Then foam inside in 1972, a crushable structure around it in 1973 and self-sealing fuel lines in 1974."),
+      rule("cockpit", [1330, 900], "Getting out", "In under 5 seconds from 1971", "The roll bar had to stand 5 cm above the driver's head."),
+      rule("driver", [1190, 640], "Belts", "Six-point harness from 1972", "A head rest became compulsory in the same year."),
+      rule("gearbox", [2700, 330], "Red rear light", "From 1972", "Mounted as high as possible, so cars could be seen in rain and fog."),
+      rule("body", [100, 380], "Minimum weight", "500 kg, then 575 kg", "It went up as safety parts were added: 530 kg in 1970, 550 kg in 1972 and 575 kg in 1973."),
+    ],
+  },
+  {
+    id: "1977", from: 1977, to: 1982, name: "Ground effect",
+    line: "The underside of the car became one big wing, sealed to the road by skirts.",
+    stats: { engine: "3.0 L, or 1.5 L turbo", weight: "575 to 585 kg" },
+    rules: [
+      rule("floor", [1700, 110], "Floor", "Shaped like a wing", "Tunnels under the side of the car sucked it onto the track. Nothing in the rules stopped it until 1983."),
+      rule("floor", [900, 40], "Skirts", "Banned in 1981, back in 1982", "Sliding skirts sealed the gap to the road. A ban and a 6 cm ground gap came in 1981, but teams got around them, so fixed skirts were allowed again."),
+      rule("engine", [1850, 740], "Engine", "3.0 L, or 1.5 L turbo", "The rule was the same as in 1966, but Renault now used the turbo half of it, and by 1982 others followed."),
+      rule("tank", [1430, 560], "Fuel tank", "One central tank allowed from 1978", "Fuel used to be split between several tanks. Broken lines between them had caused fires."),
+      rule("rear-wing", [3300, 880], "Fan car", "Banned in 1978", "Brabham used a big fan to suck the car down. It won its only race."),
+      rule("cockpit", [600, 640], "Cockpit", "Bigger opening from 1979", "Two mirrors became compulsory as well."),
+      rule("body", [-500, 260], "Survival cell", "Must reach the feet from 1981", "The strong part of the car now had to protect the driver's legs."),
+      rule("tyres", [2743, 560], "Minimum weight", "575 kg, 585 kg, then 580 kg", "It went up in 1981 and down a little in 1982."),
+    ],
+  },
+  {
+    id: "1983", from: 1983, to: 1988, name: "Flat floors and turbos",
+    line: "Ground effect was banned, and turbo power went wild until the rules choked it.",
+    stats: { engine: "1.5 L turbo (3.5 L from 1987)", weight: "540 kg" },
+    rules: [
+      rule("floor", [1500, 48], "Floor", "Flat", "The floor between the wheels had to be flat, which ended ground effect overnight."),
+      rule("turbo", [1650, 270], "Turbo", "Capped at 4.0 bar, then 2.5 bar", "Qualifying engines were said to pass 1,400 hp. The caps came in 1987 and 1988, and turbos were banned from 1989."),
+      rule("engine", [1980, 420], "Engine", "1.5 L turbo", "Only turbo engines were allowed in 1986. From 1987 teams could use a 3.5-litre engine without a turbo."),
+      rule("tank", [1450, 480], "Fuel", "220, 195, then 150 litres a race", "The limits came in 1984, 1986 and 1988, and refuelling in the race was banned in 1984. The last limit was only for turbo cars."),
+      rule("front-wing", [-960, 240], "Front crash test", "From 1985", "Every car had to pass it before it could race."),
+      rule("driver", [780, 480], "Feet", "Behind the front axle in 1988", "New designs could no longer put the driver's feet ahead of the front wheels."),
+      rule("rear-wing", [3200, 850], "Rear wing", "Size limits from 1985", "Teams had grown them to win back the grip lost with the flat floor."),
+      rule("tyres", [2875, 560], "Wheels", "Four at most", "Cars with more than four wheels and four-wheel drive were both banned in 1983."),
+      rule("body", [100, 420], "Minimum weight", "540 kg", "Down from 580 kg in 1982. It dropped to 500 kg in 1987 and went back up a year later."),
+    ],
+  },
+  {
+    id: "1989", from: 1989, to: 1994, name: "3.5 litres and computers",
+    line: "Screaming V8, V10 and V12 engines, with electronics that almost drove the car.",
+    stats: { engine: "3.5 L, 8 to 12 cylinders", weight: null },
+    rules: [
+      rule("engine", [2000, 500], "Engine", "3.5 L, 8 to 12 cylinders", "No turbos. Teams raced V8s, V10s and V12s side by side."),
+      rule("rollhoop", [1290, 890], "Air intake", "Allowed again", "The scoop above the driver's head returned, but much smaller than in the 1970s."),
+      rule("suspension", [60, 440], "Driver aids", "Banned in 1994", "Computer-controlled suspension, traction control, launch control and ABS all went at once."),
+      rule("front-wing", [-1000, 280], "Front wing", "1,500 mm wide, then 1,400 mm", "Cut in 1991 to reduce grip."),
+      rule("tyres", [2921, 80], "Rear tyres", "457 mm wide, then 381 mm", "Narrowed in 1993. The whole car had to be narrower too, at 2,000 mm."),
+      rule("rear-wing", [3300, 900], "Rear wing", "1,000 mm high, then 900 mm", "Lowered in 1993, and by another 100 mm during 1994."),
+      rule("floor", [1400, 45], "Plank", "From mid-1994", "After Ayrton Senna and Roland Ratzenberger died at Imola, a 10 mm wooden board went under the car so it couldn't run too low."),
+      rule("tank", [1450, 560], "Refuelling", "Back in 1994", "Stops for fuel had been banned for ten years."),
+      rule("cockpit", [740, 660], "Steering wheel", "Quick release from 1990", "So a driver could get out faster."),
+    ],
+  },
+  {
+    id: "1995", from: 1995, to: 1997, name: "Safer after Imola",
+    line: "Smaller engines and high cockpit sides, after the accidents of 1994.",
+    stats: { engine: "3.0 L", weight: "595 kg with driver" },
+    rules: [
+      rule("engine", [1960, 480], "Engine", "3.0 L", "Down from 3.5 litres, to slow the cars."),
+      rule("cockpit", [1130, 790], "Head protection", "High padded sides from 1996", "The cockpit opening was also made longer, so the driver's head is less likely to hit anything."),
+      rule("pod", [1300, 400], "Side crash test", "From 1995", "The survival cell now had to pass a hit from the side."),
+      rule("body", [-600, 460], "Nose", "Tested at a higher speed", "The front crash test went from 11 to 12 metres a second, with more structure ahead of the feet."),
+      rule("plank", [900, 34], "Plank", "10 mm of wood", "Kept from 1994. If it wears down by more than 1 mm, the car was too low."),
+      rule("tank", [1430, 500], "Fuel", "Close to pump petrol", "Exotic racing fuels were banned. Refuelling stayed legal."),
+      rule("gearbox", [2700, 330], "Crash recorder", "From 1997", "Every car carries one, like the black box of a plane."),
+      rule("tyres", [2890, 80], "Minimum weight", "595 kg with the driver", "The driver counted towards the minimum for the first time.", { src: "s1995" }),
+    ],
+  },
+  {
+    id: "1998", from: 1998, to: 2005, name: "Narrow cars, grooved tyres",
+    line: "Slimmer cars on tyres with grooves cut into them, with V10s behind the driver.",
+    stats: { engine: "3.0 L (V10 only from 2000)", weight: "600 kg with driver" },
+    rules: [
+      rule("tyres", [0, 610], "Tyres", "Grooves 14 mm wide", "Less rubber on the road means less grip. Four in each tyre, though the fronts had three in 1998."),
+      rule("suspension", [3050, 330], "Width", "1,800 mm", "Down from 2,000 mm."),
+      rule("engine", [1950, 440], "Engine", "3.0 L, V10 only from 2000", "One engine had to last a whole weekend from 2004, and two weekends from 2005."),
+      rule("tyres", [120, 200], "Wheel tethers", "From 1999", "Strong cables that keep a wheel on the car in a crash."),
+      rule("rear-wing", [3400, 760], "Rear wing", "Three elements, then two", "Limited in 2001 and again in 2004."),
+      rule("driver", [970, 700], "Neck support", "HANS from 2003", "It ties the helmet to the shoulders, so the neck isn't stretched in a crash."),
+      rule("cockpit", [720, 720], "Traction control", "Legal again in 2001", "The FIA couldn't prove who was cheating. Launch control was allowed too, until 2004."),
+      rule("tank", [1400, 520], "Fuel tank", "One single bladder", "Compulsory from 1998. Teams still refuelled during races."),
+      rule("body", [100, 580], "Minimum weight", "600 kg with the driver", "In 2004 it became 605 kg for qualifying."),
+    ],
+  },
+  {
+    id: "2006", from: 2006, to: 2008, name: "V8s and winglets",
+    line: "Smaller V8 engines, and bodywork covered in fins and horns.",
+    stats: { engine: "2.4 L V8", weight: null },
+    rules: [
+      rule("engine", [1940, 400], "Engine", "2.4 L V8", "All the same layout, at a 90° angle. Teams without one could use an older V10 with limited revs for a while."),
+      rule("engine", [2120, 250], "Engine speed", "19,000 rpm from 2007", "Before that there was no limit."),
+      rule("tyres", [0, 610], "Tyres", "Two types per race from 2007", "With only one supplier left, drivers had to use both the harder and the softer tyre. A white stripe marked the soft one."),
+      rule("cockpit", [720, 720], "Electronics", "Same computer for all from 2008", "This is what finally ended traction control."),
+      rule("body", [-400, 500], "Mass damper", "Banned", "A weight on springs inside the nose that kept the car steady."),
+      rule("body", [1420, 900], "Winglets", "Free, until 2009", "Teams hung extra fins, horns and chimneys all over the car. The 2009 rules swept them away."),
+      rule("rear-wing", [3500, 760], "Rear wing", "Stiffer from 2007", "To stop it bending on the straights."),
+      rule("tank", [1400, 520], "Refuelling", "Allowed", "Tyre changes were back as well, after a year without them."),
+    ],
+  },
+  {
+    id: "2009", from: 2009, to: 2013, name: "Slicks, KERS and DRS",
+    line: "Clean bodywork, a wide front wing and the first tools to help overtaking.",
+    stats: { engine: "2.4 L V8 + KERS", weight: "642 kg with driver in 2013" },
+    rules: [
+      rule("tyres", [0, 610], "Tyres", "Slicks are back", "No more grooves. The front tyre was narrowed from 270 to 245 mm in 2010."),
+      rule("front-wing", [-1100, 230], "Front wing", "1,800 mm wide", "Up from 1,400 mm, and much closer to the ground."),
+      rule("rear-wing", [3480, 900], "Rear wing", "750 mm wide, 950 mm high", "Narrower and taller than before, so the car behind loses less grip."),
+      rule("rear-wing", [3600, 860], "DRS", "From 2011", "A flap that opens on set straights when a car is within a second of the one ahead."),
+      rule("battery", [1625, 150], "KERS", "About 80 hp for 6.6 seconds a lap", "It saves braking energy and gives it back at the push of a button. Every team agreed not to use it in 2010."),
+      rule("engine", [1950, 400], "Engine speed", "18,000 rpm", "Each driver got eight engines for the season."),
+      rule("tank", [1430, 540], "Refuelling", "Banned from 2010", "The car now starts with all its fuel for the race."),
+      rule("floor", [3080, 120], "Double diffuser", "Banned from 2011", "A gap in the 2009 rules had let some teams build a second tunnel at the back."),
+      rule("body", [2000, 760], "Bodywork", "No more winglets", "Nearly every extra fin and chimney was banned."),
+    ],
+  },
+  {
+    id: "2014", from: 2014, to: 2016, name: "The hybrid V6",
+    line: "Quiet, clever turbo engines with two electric motors, and low noses.",
+    stats: { engine: "1.6 L V6 turbo hybrid", weight: "691 kg in 2014" },
+    rules: [
+      rule("engine", [2050, 400], "Engine", "1.6 L V6 turbo", "The first turbos since 1988, with an eight-speed gearbox."),
+      rule("battery", [1430, 110], "Hybrid system", "Two electric motors", "KERS grew into a stronger motor on the wheels, and a second one took energy from the turbo."),
+      rule("tank", [1430, 540], "Fuel", "100 kg for the race", "And never more than 100 kg an hour, measured by a sensor in every car."),
+      rule("body", [-800, 380], "Nose", "Much lower", "To stop a car being launched into the air. The shape was tidied up again in 2015."),
+      rule("rear-wing", [3700, 880], "Rear wing", "No lower beam", "The beam wing between the endplates was banned. DRS stayed."),
+      rule("gearbox", [2900, 280], "Engines per season", "Four or five", "Grid penalties for using more. The limit was four in 2015 and five in 2016."),
+      rule("tyres", [0, 610], "Minimum weight", "691 kg in 2014", "Up from 642 kg, because the hybrid engine and the new tyres were heavier.", { src: "s2014" }),
+      rule("driver", [920, 700], "Car number", "Picked by the driver", "Each driver keeps the same number for a whole career."),
+    ],
+  },
+  {
+    id: "2017", from: 2017, to: 2021, name: "Wide, fast and the halo",
+    line: "The widest tyres in years, very long cars, and a bar to protect the driver's head.",
+    stats: { engine: "1.6 L V6 turbo hybrid", weight: "728 kg in 2017" },
+    rules: [
+      rule("halo", [900, 915], "Halo", "From 2018", "The bar above the cockpit that keeps wheels and debris off the driver's head."),
+      rule("tyres", [3726, 620], "Tyres", "305 mm front, 405 mm rear", "Up from 245 and 325 mm, to make the cars faster in corners."),
+      rule("suspension", [0, 335], "Width", "2,000 mm", "Back to the width of the mid-1990s."),
+      rule("front-wing", [-1000, 250], "Front wing", "1,800 mm, then 2,000 mm", "Wider but simpler from 2019, to help cars follow each other."),
+      rule("body", [2350, 860], "Shark fin", "2017 only", "The tall fin on the engine cover was banned again for 2018."),
+      rule("body", [700, 350], "Bargeboards", "Bigger", "The complicated fins between the front wheels and the sidepods. They went in 2022."),
+      rule("tank", [1600, 520], "Fuel", "110 kg from 2019", "So drivers need to save less. It had been 105 kg."),
+      rule("cockpit", [760, 650], "DAS", "Banned for 2021", "Mercedes let its drivers change the angle of the front wheels by pulling on the steering wheel."),
+      rule("engine", [2250, 380], "Engines per season", "Four, then three from 2018", "However many races there are."),
+    ],
+  },
+  {
+    id: "2022", from: 2022, to: 2025, name: "Ground effect returns",
+    line: "Tunnels under the floor again, 18-inch wheels and simpler bodywork.",
+    stats: { engine: "1.6 L V6 turbo hybrid", weight: "800 kg with driver in 2025" },
+    rules: [
+      rule("floor", [2300, 110], "Floor", "Tunnels allowed again", "Most of the grip now comes from under the car, for the first time since 1982. It makes it easier to follow another car."),
+      rule("tyres", [0, 660], "Wheels", "18 inches", "Up from 13, with a thinner tyre around them."),
+      rule("front-wing", [-1000, 260], "Wings", "Simpler shapes", "The rear wing sits higher and wider. Bargeboards are gone."),
+      rule("rear-wing", [4080, 880], "DRS", "In its last years", "The flap still opens within a second of the car ahead. It ended after 2025.", { reg: "moving-wings" }),
+      rule("suspension", [3600, 360], "Size", "3,600 mm wheelbase, 2,000 mm wide", "The most the rules allow, checked against the 2025 rulebook.", { reg: "size" }),
+      rule("engine", [2150, 400], "Engine", "1.6 L V6 turbo with MGU-H", "Its second electric motor takes energy from the turbo.", { reg: "engine-type" }),
+      rule("battery", [1500, 110], "Electric power", "Up to 120 kW", "About 160 hp from the motor on the wheels.", { reg: "electric-power" }),
+      rule("tank", [1520, 540], "Fuel", "10% sustainable", "The petrol is mixed with sustainable ethanol.", { reg: "fuel" }),
+      rule("halo", [840, 925], "Roll hoop", "Rounded top from 2023", "After Zhou Guanyu's car slid upside down at Silverstone in 2022."),
+    ],
+  },
+  {
+    id: "2026", from: 2026, to: null, name: "Moving wings",
+    line: "Smaller, lighter cars with wings that move, and far more electric power.",
+    stats: { engine: "1.6 L V6 turbo hybrid", weight: "724 kg plus tyres" },
+    rules: [
+      rule("front-wing", [-690, 230], "Front wing", "Flaps that move", "They lie flat on marked straights to cut drag, and close for corners.", { reg: "moving-wings" }),
+      rule("rear-wing", [3720, 800], "Rear wing", "Opens for everyone", "Every driver can use it on every lap, however far ahead the next car is. DRS is gone.", { reg: "moving-wings" }),
+      rule("suspension", [3400, 355], "Size", "3,400 mm wheelbase, 1,900 mm wide", "200 mm shorter between the wheels and 100 mm narrower than before.", { reg: "size" }),
+      rule("battery", [1500, 140], "Electric power", "Up to 350 kW", "Almost three times as strong as in 2025. A driver close behind another car gets extra: that is Overtake.", { reg: "electric-power" }),
+      rule("engine", [2130, 400], "Engine", "No more MGU-H", "Still a 1.6-litre V6 turbo, but the motor on the turbo is gone.", { reg: "engine-type" }),
+      rule("tank", [1500, 560], "Fuel", "Fully sustainable", "Made from things like waste, not fresh oil.", { reg: "fuel" }),
+      rule("floor", [2100, 50], "Floor", "Less ground effect", "The big tunnels of 2022 are gone, so the cars don't need to run as low."),
+      rule("body", [100, 560], "Minimum weight", "724 kg plus tyres", "Roughly 30 kg lighter than in 2025.", { reg: "weight" }),
+      rule("halo", [1010, 860], "Halo", "Required", "It comes from a supplier the FIA has approved.", { reg: "halo" }),
+    ],
+  },
+];
+
+export const findEra = (id) => ERAS.find((e) => e.id === String(id));
+export const eraOf = (season) => ERAS.find((e) => season >= e.from && (!e.to || season <= e.to));
+export const yearsOf = (era) => (era.to ? `${era.from}–${era.to}` : `${era.from} on`);
+export const seasonsOf = (era, latest) => Array.from({ length: (era.to || latest) - era.from + 1 }, (_, i) => era.from + i);

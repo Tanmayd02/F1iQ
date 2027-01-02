@@ -1,0 +1,11 @@
+# Cache rules for Cloudflare Pages (GitHub Pages ignores this file).
+/sw.js
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/data/*
+  Cache-Control: public, max-age=600
+/vendor/*
+  Cache-Control: public, max-age=604800
+/icons/*
+  Cache-Control: public, max-age=604800

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm install --no-audit --no-fund",
+  "buildCommand": "sh lock/build.sh",
+  "outputDirectory": "public",
+  "rewrites": [{ "source": "/admin", "destination": "/admin.html" }],
+  "headers": [
+    { "source": "/data/(.*)", "headers": [{ "key": "Cache-Control", "value": "private, max-age=600" }] },
+    { "source": "/(vendor|icons|assets)/(.*)", "headers": [{ "key": "Cache-Control", "value": "private, max-age=604800" }] }
+  ]
+}
